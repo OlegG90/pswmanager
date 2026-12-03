@@ -14,13 +14,13 @@
     "cleanup": "node tools/cleanup.mjs"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.6",
-    "@types/node": "^26.6.6",
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/node": "^26.6.11",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8",
-    "vitest": "^5.1.1"
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.12.5"
+    "@tauri-apps/api": "^2.13.0"
   }
 }
