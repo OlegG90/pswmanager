@@ -18,7 +18,7 @@ getrandom = { workspace = true }
 hmac = "0.13"
 # Pictures of TOTP QR codes (#279): PNG and JPEG only.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-keepass = { version = "0.17", features = ["save_kdbx4"] }
+keepass = { version = "0.18", features = ["save_kdbx4"] }
 p256 = { version = "0.14", features = ["ecdsa", "pkcs8", "pem"] }
 percent-encoding = "2"
 psl = "2"
