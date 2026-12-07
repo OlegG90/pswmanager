@@ -65,7 +65,7 @@ fn put(app: &AppHandle, working: &Path, file_name: &str, place: &Place) -> Resul
     let remote = match place {
         Place::Cloud { cloud, .. } => {
             let (location, revision) = cloud.create(file_name, &bytes).map_err(|e| match e {
-                RemoteError::Changed => format!("{file_name} is in {} already: choose another name", cloud.provider().name),
+                RemoteError::Changed => format!("{file_name} is in {} already: choose another name", cloud.name()),
                 e => e.message(),
             })?;
             Remote { location, revision: Some(revision), synced: Some(hash) }

@@ -9,6 +9,7 @@ import { changeEncryption, describeEncryption } from './change-encryption'
 import { HISTORY_ITEMS, HISTORY_SIZE, versions, versionsGoing, withValue, type Choice } from './database-settings'
 import { moduleGroups, moduleHint, switchable, turned } from './modules-settings'
 import { setUpSync } from './sync-setup'
+import { connectWebDav } from './webdav'
 
 const minutes = (never: string): Choice[] =>
   [...[1, 5, 15, 30, 60].map((m): Choice => [m, `${m} min`]), [0, never]]
@@ -293,7 +294,11 @@ export async function renderSettings(
     }
     if (!status.database) return el('span', { className: 'value' }, 'No database')
     if (status.syncedWith) {
-      return el('span', { className: 'sync-control' }, el('span', { className: 'value' }, status.syncedWith),
+      // A WebDAV login that changed on the server is entered here again.
+      const connect = status.syncKind === 'webdav'
+        ? [button('Connect…', 'Enter the WebDAV address or password again', run(async () => (await connectWebDav()) && api.syncNow()))]
+        : []
+      return el('span', { className: 'sync-control' }, el('span', { className: 'value' }, status.syncedWith), ...connect,
         button('Stop syncing', 'Keep the file as it is, without sync', run(api.stopSync)))
     }
     return el('span', { className: 'sync-control' }, el('span', { className: 'value' }, 'Not synced'),

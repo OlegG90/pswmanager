@@ -64,8 +64,14 @@ export type SyncTarget = { kind: 'folder'; path: string } | { kind: 'cloud'; clo
 /** What to do when a database is linked to a remote file that differs. */
 export type LinkChoice = 'merge' | 'useRemote' | 'keepLocal'
 
-/** A cloud store one signs in to. */
-export type Cloud = 'dropbox' | 'google' | 'onedrive'
+/** A store one signs in to: a cloud in the browser, a WebDAV server with its address and a password. */
+export type Cloud = 'dropbox' | 'google' | 'onedrive' | 'webdav'
+
+/** The WebDAV server the app is connected to; never the password. */
+export interface WebDavConnection {
+  address: string
+  user: string
+}
 
 /** A database file in a cloud store: its id there (a path for Dropbox) and name. */
 export interface CloudFile {
@@ -541,6 +547,10 @@ export const api = {
   /** A database file in a folder to link to; null when cancelled. */
   pickRemoteFile: () => invoke<string | null>('pick_remote_file'),
   signInToCloud: (cloud: Cloud) => invoke<CloudFiles>('sign_in_to_cloud', { cloud }),
+  /** Connects to the folder on a WebDAV server (kept once the server lists it), then lists it. */
+  connectWebdav: (address: string, user: string, password: string) =>
+    invoke<CloudFiles>('connect_webdav', { address, user, password }),
+  webdavConnection: () => invoke<WebDavConnection | null>('webdav_connection'),
   /** Opens `file` there into `local` on this PC; with no file, uploads the current local database and syncs it. */
   syncWithCloud: (cloud: Cloud, file: CloudFile | null, local: string | null) =>
     invoke<Status>('sync_with_cloud', { cloud, file, local }),

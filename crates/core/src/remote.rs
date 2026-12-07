@@ -190,7 +190,7 @@ const WEBDAV: &str = "webdav";
 
 /// The built-in store plugins, one per [Location] kind.
 pub(crate) fn store_plugins() -> &'static [&'static dyn modules::StorePlugin] {
-    static PLUGINS: &[&'static dyn modules::StorePlugin] = &[&FolderPlugin, &DropboxPlugin, &GooglePlugin, &OneDrivePlugin, &DocumentPlugin, &WebDavPlugin];
+    static PLUGINS: &[&'static dyn modules::StorePlugin] = &[&FolderPlugin, &DropboxPlugin, &GooglePlugin, &OneDrivePlugin, &WebDavPlugin, &DocumentPlugin];
     PLUGINS
 }
 

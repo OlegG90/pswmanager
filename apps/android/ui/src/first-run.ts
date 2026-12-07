@@ -96,7 +96,7 @@ async function cloudScreen(cloud: Cloud) {
   const error = errorLine()
   const back = iconButton('back', 'Back', chooseScreen)
   const waiting = el('p', {}, `Waiting for ${name}…`)
-  show([el('header', { className: 'bar' }, back, el('h1', {}, name)), el('p', { className: 'muted' }, 'Sign-in opens in the browser. Nothing is uploaded.'), waiting, error.line], chooseScreen)
+  show([el('header', { className: 'bar' }, back, el('h1', {}, name)), el('p', { className: 'muted' }, cloud === 'webdav' ? 'Connect with the folder’s address and your login. Nothing is uploaded.' : 'Sign-in opens in the browser. Nothing is uploaded.'), waiting, error.line], chooseScreen)
   try {
     await signIn(cloud)
     filesScreen(cloud, await api.cloudFiles(cloud))

@@ -17,6 +17,7 @@ export const STORES: Record<Cloud, { name: string; folder: string }> = {
   dropbox: { name: 'Dropbox', folder: 'Apps / PswManager Sync' },
   onedrive: { name: 'OneDrive', folder: 'Apps / PswManager' },
   google: { name: 'Google Drive', folder: 'PswManager, at the top of the Drive' },
+  webdav: { name: 'WebDAV', folder: 'the folder you connected to' },
 }
 /** The stores in the order they are offered. */
 const CLOUDS = Object.keys(STORES) as Cloud[]
@@ -26,9 +27,39 @@ const CLOUDS = Object.keys(STORES) as Cloud[]
  *  is off before any sign-in starts. */
 export const clouds = (): Cloud[] => CLOUDS.filter((cloud) => !app.settings?.disabledModules.includes(`stores:${cloud}`))
 
-/** Signs in to `cloud` in the browser, then waits for it to come back. A
- *  sign-in started again gives up on the one before. */
+/** Asks for the WebDAV folder's address and login, and connects: the server
+ *  must list the folder with them before they are kept. Fails when the user
+ *  gives up. */
+function connectWebDav(): Promise<void> {
+  return new Promise((done, fail) => {
+    let connected = false
+    sheet((close) => {
+      const field = (label: string, input: HTMLInputElement) => el('label', { className: 'field' }, el('span', {}, label), input)
+      const address = el('input', { type: 'url', placeholder: 'https://nas.local:5006/PswManager', spellcheck: false, autocapitalize: 'off' })
+      const user = el('input', { autocomplete: 'username', spellcheck: false, autocapitalize: 'off' })
+      const password = el('input', { type: 'password', autocomplete: 'current-password' })
+      const plain = el('p', { className: 'muted', hidden: true }, 'Over http:// the password is sent in the clear: use it only on your home network or Tailscale.')
+      address.addEventListener('input', () => (plain.hidden = !address.value.trim().toLowerCase().startsWith('http://')))
+      const error = errorLine()
+      const connect = busyButton('Connect', 'Connect to the folder', async () => {
+        await api.connectWebdav(address.value, user.value, password.value)
+        connected = true
+        close()
+        done()
+      }, error.show, 'primary')
+      enterPresses(connect, address, user, password)
+      return [el('b', {}, 'WebDAV'), el('p', { className: 'muted' }, 'The folder on your WebDAV server (a NAS, say) that holds the databases.'),
+        field('Address', address), field('User name', user), field('Password', password), plain, error.line, connect,
+        button('Cancel', 'Cancel', close, 'link')]
+    }, () => connected || fail('Not connected to the WebDAV server'))
+  })
+}
+
+/** Signs in to `cloud` in the browser, then waits for it to come back; a
+ *  WebDAV server asks for its address and login instead. A sign-in started
+ *  again gives up on the one before. */
 export function signIn(cloud: Cloud): Promise<void> {
+  if (cloud === 'webdav') return connectWebDav()
   onSignedIn({ error: 'A new sign-in was started' })
   return new Promise((done, fail) => {
     onSignedIn = (signedIn) => {
