@@ -993,7 +993,8 @@ working copy has changed since that sync.
 - **WebDAV**: one folder on one server for the app, like a cloud's app folder — its address
   (`https://nas.local:5006/PswManager`), a user name and a password, entered in a form instead of the
   browser. They are kept together in the Windows Credential Manager (the Android Keystore on the phone), and
-  only once the server has listed the folder with them, so a wrong address or password is said at once.
+  only once the server has listed the folder with them, so a wrong server or password is said at once (a
+  folder that is not there yet lists as empty, and the first upload makes it).
   The databases are the `.kdbx` files in that folder; **Open from WebDAV**, **Upload** and **Link** work as
   for a cloud. It is reached through [SyncKit](https://github.com/OlegG90/synckit)'s WebDAV store: an
   upload is a `PUT` the server refuses unless the file is still at the `ETag` the last sync saw

@@ -25,7 +25,7 @@ export function chooseScreen() {
     el('h1', {}, 'Choose your database'),
     el('p', {}, 'PswManager opens one KeePass (KDBX 4) file. The same file opens in PswManager on Windows and in KeePassXC.'),
     ...clouds().map((cloud) => el('button', { type: 'button', className: 'card', onclick: () => void cloudScreen(cloud) }, `Sync with ${STORES[cloud].name}`,
-      el('small', {}, `Sign in once. The file lives in ${STORES[cloud].folder}; a working copy stays on this phone.`))),
+      el('small', {}, `${cloud === 'webdav' ? 'Connect' : 'Sign in'} once. The file lives in ${STORES[cloud].folder}; a working copy stays on this phone.`))),
     local,
     el('button', { type: 'button', className: 'card', onclick: () => newDatabaseScreen() }, 'Create a new database',
       el('small', {}, 'With a master password; it goes to a cloud store or a folder on this phone.')),

@@ -47,6 +47,16 @@ fn kept() -> Option<Login> {
     serde_json::from_str(&text).ok()
 }
 
+/// A store error as the sync shows it. A login the server turns down asks to
+/// connect again, where the clouds ask to sign in again: SyncKit's own text
+/// only names the request that failed.
+fn failed(e: synckit::StoreError) -> RemoteError {
+    match remote_error(e) {
+        RemoteError::SignIn(_) => RemoteError::SignIn("The WebDAV server turned the login down: connect to it again".into()),
+        other => other,
+    }
+}
+
 /// The store on the folder the app is connected to.
 fn store() -> Result<synckit::WebDav, RemoteError> {
     let login = kept().ok_or_else(|| RemoteError::SignIn("Connect to the WebDAV server again".into()))?;
@@ -54,11 +64,12 @@ fn store() -> Result<synckit::WebDav, RemoteError> {
 }
 
 /// Connects to the folder at `address` with this login: it is kept only
-/// once the server has listed the folder with it, so a wrong address or
-/// password is said at once.
+/// once the server has listed the folder with it, so a wrong server or
+/// password is said at once. A folder that is not there lists as empty, and
+/// the first upload makes it.
 pub fn connect(address: &str, user: &str, password: &str) -> Result<(), RemoteError> {
     let login = Login { address: address.trim().to_string(), user: user.trim().to_string(), password: password.to_string() };
-    open(&login)?.list("").map_err(remote_error)?;
+    open(&login)?.list("").map_err(failed)?;
     let text = Zeroizing::new(serde_json::to_string(&login).map_err(|e| RemoteError::Failed(e.to_string()))?);
     secrets::write(CREDENTIAL, &text).map_err(RemoteError::Failed)
 }
@@ -75,7 +86,7 @@ pub fn connection() -> Option<Connection> {
 
 /// The database files in the folder, by name.
 pub fn list_databases() -> Result<Vec<String>, RemoteError> {
-    let mut names: Vec<String> = store()?.list("").map_err(remote_error)?.into_iter().map(|e| e.name).filter(|n| n.to_lowercase().ends_with(".kdbx")).collect();
+    let mut names: Vec<String> = store()?.list("").map_err(failed)?.into_iter().map(|e| e.name).filter(|n| n.to_lowercase().ends_with(".kdbx")).collect();
     names.sort_by_key(|n| n.to_lowercase());
     Ok(names)
 }
@@ -85,13 +96,14 @@ pub struct WebDavFile {
     pub name: String,
 }
 
-// SYNCKIT-CANDIDATE: class A (SyncKit's spec §6.1), as for a folder.
+// Merging stays the app's, as for a folder, until it moves onto SyncKit's
+// class A (its spec §6.1) for every store at once.
 impl Remote for WebDavFile {
     /// From the folder's listing, which carries each file's ETag, so an
     /// unchanged file is not downloaded to learn it is unchanged.
     fn revision(&self) -> Result<Option<String>, RemoteError> {
         let store = store()?;
-        let listed = store.list("").map_err(remote_error)?.into_iter().find(|e| e.name == self.name);
+        let listed = store.list("").map_err(failed)?.into_iter().find(|e| e.name == self.name);
         match listed {
             None => Ok(None),
             Some(entry) => match entry.revision {
@@ -103,7 +115,7 @@ impl Remote for WebDavFile {
     }
 
     fn download(&self) -> Result<(Vec<u8>, String), RemoteError> {
-        let (bytes, revision) = store()?.get(&self.name).map_err(remote_error)?;
+        let (bytes, revision) = store()?.get(&self.name).map_err(failed)?;
         Ok((bytes, revision_text(revision)))
     }
 
@@ -111,7 +123,7 @@ impl Remote for WebDavFile {
     /// (`If-Match`; `If-None-Match: *` for a new one).
     fn upload(&self, bytes: &[u8], expected: Option<&str>) -> Result<String, RemoteError> {
         let when = expected.map_or(Precondition::IfAbsent, |text| Precondition::IfMatch(revision_of(text)));
-        store()?.put(&self.name, bytes, when).map(revision_text).map_err(remote_error)
+        store()?.put(&self.name, bytes, when).map(revision_text).map_err(failed)
     }
 }
 
