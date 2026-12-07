@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "deny": [
+      "Edit(../SyncKit/**)",
+      "Write(../SyncKit/**)",
+      "Edit(~/.cargo/git/checkouts/synckit-*/**)",
+      "Write(~/.cargo/git/checkouts/synckit-*/**)"
+    ]
+  }
+}
