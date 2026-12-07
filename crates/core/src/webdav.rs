@@ -47,11 +47,18 @@ fn kept() -> Option<Login> {
     serde_json::from_str(&text).ok()
 }
 
-/// A store error as the sync shows it. A login the server turns down asks to
-/// connect again, where the clouds ask to sign in again: SyncKit's own text
-/// only names the request that failed.
+/// A store error as the sync shows it. SyncKit takes 401 and 403 alike as a
+/// login turned down; only 401 is one, and asks to connect again, where the
+/// clouds ask to sign in again. A 403 is a login that may read the folder
+/// but not write there (a read-only share, say): connecting again won't help.
+// SYNCKIT-CANDIDATE: a store error that tells a login turned down (401) from one
+// that may not do this (403).
 fn failed(e: synckit::StoreError) -> RemoteError {
+    let forbidden = e.message.contains("(403)");
     match remote_error(e) {
+        RemoteError::SignIn(_) if forbidden => {
+            RemoteError::Failed("The WebDAV server does not let this login write to the folder (403): check its permissions on the server".into())
+        }
         RemoteError::SignIn(_) => RemoteError::SignIn("The WebDAV server turned the login down: connect to it again".into()),
         other => other,
     }
@@ -169,6 +176,15 @@ mod tests {
     #[test]
     fn without_a_login_the_store_asks_to_connect() {
         assert!(matches!(WebDavFile { name: "base.kdbx".into() }.revision(), Err(RemoteError::SignIn(_))));
+    }
+
+    #[test]
+    fn a_login_that_may_not_write_is_told_from_one_turned_down() {
+        use synckit::{Kind, StoreError};
+        let forbidden = failed(StoreError::new(Kind::SignIn, "WebDAV upload failed (403): Forbidden"));
+        assert!(matches!(&forbidden, RemoteError::Failed(m) if m.contains("403")), "{forbidden:?}");
+        let refused = failed(StoreError::new(Kind::SignIn, "WebDAV upload failed (401): Unauthorized"));
+        assert!(matches!(refused, RemoteError::SignIn(_)), "{refused:?}");
     }
 
     #[test]
