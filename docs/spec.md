@@ -80,8 +80,9 @@ uploads anything, and setting up sync never picks another database.
   (`save_kdbx4` feature; 4.1 is the only version it writes, so a 4.0 file becomes 4.1 on its first save —
   KeePassXC 2.7+, KeePass 2.48+ and Keepass2Android read it). The cipher and key derivation are kept
   unless changed in *Database settings*.
-- A file whose elements are out of KeePass's order (as older `sic2kdbx` versions wrote) is refused with a
-  message, because keepass-rs would decrypt its protected values in the wrong order.
+- A file whose elements are out of KeePass's order (as older `sic2kdbx` versions and pykeepass write)
+  opens like any other: since 0.18.6 the crate decrypts its protected values in the order they have in the
+  file (sseemayer/keepass-rs#407).
 - **Nothing is lost on a round trip.** Data the app does not show or change — entry history, custom
   attributes, `CustomData` (including the `SafeInCloud` JSON written by `sic2kdbx`), icons, the recycle
   bin, `DeletedObjects`, and attachments the user did not change — is written back unchanged.

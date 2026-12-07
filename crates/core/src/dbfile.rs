@@ -675,19 +675,12 @@ fn same_version(a: &EntryRef<'_>, b: &EntryRef<'_>) -> bool {
         && attachments(a) == attachments(b)
 }
 
-pub const UNORDERED: &str = "This database stores its elements in an unusual order, which PswManager cannot read \
-     safely. Open it in KeePassXC and save it once, or convert it again with the current sic2kdbx.";
-
 fn open_error(e: &DatabaseOpenError) -> OpenError {
     match e {
         DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey) => OpenError::WrongKey,
         DatabaseOpenError::Key(DatabaseKeyError::EmptyKey) => "Enter the password or choose a key file".into(),
         DatabaseOpenError::Io(e) => format!("Cannot read the database: {e}").into(),
         DatabaseOpenError::UnsupportedVersion => "This database version is not supported".into(),
-        // keepass-rs reads a strict element order; a file with an entry's
-        // fields or a group's children out of order (older sic2kdbx) fails here
-        // rather than having its protected values decrypted in the wrong order.
-        other if other.to_string().contains("duplicate field") => UNORDERED.into(),
         other => format!("Cannot open the database: {other}").into(),
     }
 }
