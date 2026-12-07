@@ -1002,7 +1002,12 @@ store sets it up too):
   silently.
 - **Stop syncing**: the database stays where it is, as a plain local file; the remote file is left alone.
   Refused while the local file has changes the remote file lacks — unlocking syncs them first.
-- A LAN folder needs no account; the file in it is picked with the file dialog.
+- A LAN folder needs no account; the file in it is picked with the file dialog. It is reached through
+  [SyncKit](https://github.com/OlegG90/synckit)'s folder store, the first part of the app's sync to move onto it
+  (SyncKit's spec §10, step 3); the clouds and Android's documents keep the app's own code for now. The
+  file is replaced through a temporary file in a `.synckit-tmp` folder beside it, and only after its content
+  is checked to be what the last sync left there. A folder that cannot be reached (a share that is offline,
+  a drive that is gone) is offline, never empty: it is not made again.
 - Only the stores' own APIs are contacted.
 
 **Compatibility gate:** a file saved by PswManager must open in KeePassXC and in Keepass2Android, and a
@@ -1047,7 +1052,8 @@ with code 2.
   its secret-store hook).
 - **Frontend:** plain TypeScript, no framework.
 - **Crates:** `keepass` (`save_kdbx4`), `zeroize`, `notify`, `zxcvbn`, `totp-lite`; `ureq` (native TLS)
-  for site icons and the cloud APIs; the Windows Credential Manager for tokens.
+  for site icons and the cloud APIs; the Windows Credential Manager for tokens; `synckit` (by its tag) for
+  the LAN folder, which brings rustls on ring, so an ARM64 build needs LLVM's clang (`.cargo/config.toml`).
 - **Plugins:** single-instance, global-shortcut, autostart, opener, dialog. Clipboard handling is done in
   Rust, so it can set the history-exclusion formats and clear only its own value.
 - **Build:** Tauri bundling (MSI/NSIS) disabled; only `pswm.exe` is produced. `npm run build` builds it for

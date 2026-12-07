@@ -84,6 +84,8 @@ npm run cleanup               # removes builds and generated files (target, dist
 ```
 
 - `npm run build` fails while `pswm.exe` runs (the tray icon included): close it first.
+- Building for Windows on ARM64 (this PC's own target, or `build:arm64`) needs LLVM (`winget install
+  LLVM.LLVM`): SyncKit brings ring, which compiles C with clang; `.cargo/config.toml` points at it.
 - CI (`.github/workflows/ci.yml`) runs `tsc` (the Windows UI only), `npm test` and `clippy` on every pull
   request and every push to `main`; `audit.yml` runs `cargo audit` and `npm audit` there and weekly. Type-check
   the Android UI yourself.
