@@ -32,6 +32,28 @@ a tray app for Windows and an app for Android. The specifications are the source
   sentences). Keep each file's line endings (some files are CRLF).
 - Delete or overwrite files, branches or data only when the maintainer has confirmed it.
 
+## SyncKit
+
+[SyncKit](https://github.com/OlegG90/synckit) is the sync library shared with Book Reader. PswManager
+moves onto it in parts (SyncKit's spec §10, step 3: WebDAV and a folder first, with the KeePass merge as
+the app's class A hook); until then the sync in `crates/core` is the app's own. Once it is a dependency,
+it is consumed by tag, like Book Reader does.
+
+- **New stores are written in SyncKit, not here.** A store PswManager needs is the trigger to move that
+  part onto SyncKit.
+- **Change SyncKit there, never here:** not in Cargo's git cache, not through a path dependency, not by
+  copying its code into the app.
+- When the app needs something SyncKit doesn't give: solve it in the app first, behind SyncKit's
+  existing interfaces, with a comment `SYNCKIT-CANDIDATE: <what is missing>`; then file an issue in
+  SyncKit with the *Request from an app* form. Describe the capability, not this app: no databases,
+  entries, KDBX or KeePass in it. Name another app that could use it, or say there is none.
+- Don't design SyncKit's API in this repository's PRs. Once SyncKit has a tag with the change, a PR here
+  bumps the tag, removes the workaround and updates this app's row in SyncKit's `docs/consumers.md`.
+- **Keeping up with SyncKit is this app's work.** SyncKit's CI does not build PswManager, and a new minor
+  version (0.x) may break its API. The app stays on its tag until a PR here moves it; that PR makes the
+  changes listed in the *Apps* section of SyncKit's PRs since the old tag. Layouts and credential keys
+  already in stores never change without a migration on SyncKit's side.
+
 ## Workflow
 
 Every change goes through a branch and a pull request; nothing is committed to `main` directly.
