@@ -258,7 +258,7 @@ pub fn check_exporter(store: &Store, format: Format) -> Result<(), String> {
 /// opens and no remote file is made for nothing.
 pub fn check_cloud(store: &Store, cloud: Cloud) -> Result<(), String> {
     if is_off(store, "stores", cloud.id()) {
-        return Err(store_turned_off(cloud.provider().name));
+        return Err(store_turned_off(cloud.provider().map_or("WebDAV", |p| p.name)));
     }
     Ok(())
 }

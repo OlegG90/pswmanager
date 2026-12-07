@@ -3432,6 +3432,7 @@ dependencies = [
  "opendal-http-transport-reqwest",
  "opendal-layer-timeout",
  "opendal-service-fs",
+ "opendal-service-webdav",
 ]
 
 [[package]]
@@ -3495,6 +3496,21 @@ dependencies = [
  "serde",
  "tokio",
  "xattr",
+]
+
+[[package]]
+name = "opendal-service-webdav"
+version = "0.59.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d5ac4a1e9863f6ac0acbd11324153a3221c70d77d05e4e2b6874c017e3618de"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "http",
+ "log",
+ "opendal-core",
+ "quick-xml",
+ "serde",
 ]
 
 [[package]]
@@ -4978,17 +4994,19 @@ dependencies = [
 
 [[package]]
 name = "synckit"
-version = "0.2.1"
-source = "git+https://github.com/OlegG90/synckit?tag=v0.2.1#6c06470a9d1c1504bf76acca342fedd78c6fdda6"
+version = "0.3.0"
+source = "git+https://github.com/OlegG90/synckit?tag=v0.3.0#ce195329379511c0a71f1f30b0a5c9e8fb78b406"
 dependencies = [
  "base64 0.23.1",
  "opendal",
+ "opendal-http-transport-reqwest",
  "rand",
  "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "tokio",
+ "ureq",
  "url",
  "zeroize",
 ]

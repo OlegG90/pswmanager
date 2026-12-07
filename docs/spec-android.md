@@ -89,8 +89,7 @@ database's **remote file**, synced with the working copy by the same rules as a 
 on Windows (*Synchronisation with a remote store* in `spec.md`). Android's pickers refuse some folders for
 every app (one named *Data*, say): with **All files access** turned on for PswManager (asked for only then,
 as for a key file), the phone's folders are browsed in the app instead, and the file chosen is synced by its
-path, as a LAN folder's file is on Windows (through SyncKit's folder store, as there, which leaves an
-empty `.synckit-tmp` folder beside the file after an upload):
+path, as a LAN folder's file is on Windows (through SyncKit's folder store, as there):
 
 - Its revision is the hash of its content (Android's modification times and sizes cannot always tell an
   edit), so a change made elsewhere — Keepass2Android, Syncthing, another app — is seen at the next sync.

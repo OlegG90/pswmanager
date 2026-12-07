@@ -52,9 +52,14 @@ pub enum Location {
     OneDrive { id: String, name: String },
     /// A document the platform reaches by a reference ([crate::documents]); `name` is for people.
     Document { uri: String, name: String },
+    /// A file in the folder on the WebDAV server the app is connected to, by
+    /// its name there ([crate::webdav]).
+    #[serde(rename = "webdav")]
+    WebDav { name: String },
 }
 
-/// A cloud store one signs in to.
+/// A store one signs in to: a cloud in the browser, a WebDAV server with its
+/// address and a password.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Cloud {
@@ -62,6 +67,8 @@ pub enum Cloud {
     Google,
     #[serde(rename = "onedrive")]
     OneDrive,
+    #[serde(rename = "webdav")]
+    WebDav,
 }
 
 /// A database file in a cloud store: its id there (a path for Dropbox) and name.
@@ -79,11 +86,27 @@ impl Cloud {
             Cloud::Dropbox => DROPBOX,
             Cloud::Google => GOOGLE,
             Cloud::OneDrive => ONEDRIVE,
+            Cloud::WebDav => WEBDAV,
         }
     }
 
-    pub fn provider(self) -> &'static crate::oauth::Provider {
-        plugin(self.id()).provider().expect("a cloud has an OAuth provider")
+    /// How it signs in, in the browser; `None` for a WebDAV server, which is
+    /// connected to with its address and a password ([crate::webdav::connect]).
+    pub fn provider(self) -> Option<&'static crate::oauth::Provider> {
+        plugin(self.id()).provider()
+    }
+
+    /// For messages: "Dropbox", "the WebDAV server".
+    pub fn name(self) -> &'static str {
+        plugin(self.id()).name()
+    }
+
+    /// Forgets the account: the refresh token, or the WebDAV login.
+    pub fn sign_out(self) {
+        match self.provider() {
+            Some(provider) => provider.sign_out(),
+            None => crate::webdav::disconnect(),
+        }
     }
 
     /// The databases the app can reach there.
@@ -96,6 +119,7 @@ impl Cloud {
             Cloud::Dropbox => Location::Dropbox { path: file.id },
             Cloud::Google => Location::GoogleDrive { id: file.id, name: file.name },
             Cloud::OneDrive => Location::OneDrive { id: file.id, name: file.name },
+            Cloud::WebDav => Location::WebDav { name: file.name },
         }
     }
 
@@ -114,6 +138,7 @@ impl Location {
             Location::Dropbox { .. } => Some(Cloud::Dropbox),
             Location::GoogleDrive { .. } => Some(Cloud::Google),
             Location::OneDrive { .. } => Some(Cloud::OneDrive),
+            Location::WebDav { .. } => Some(Cloud::WebDav),
         }
     }
 
@@ -126,7 +151,7 @@ impl Location {
         match self {
             Location::Folder { path } => file_name(path),
             Location::Dropbox { path } => file_name(Path::new(path.rsplit('/').next().unwrap_or_default())),
-            Location::GoogleDrive { name, .. } | Location::OneDrive { name, .. } | Location::Document { name, .. } => {
+            Location::GoogleDrive { name, .. } | Location::OneDrive { name, .. } | Location::Document { name, .. } | Location::WebDav { name } => {
                 file_name(Path::new(name))
             }
         }
@@ -140,6 +165,7 @@ impl Location {
             Location::GoogleDrive { .. } => "google",
             Location::OneDrive { .. } => "onedrive",
             Location::Document { .. } => "document",
+            Location::WebDav { .. } => "webdav",
         }
     }
 
@@ -160,10 +186,11 @@ const DROPBOX: &str = "dropbox";
 const GOOGLE: &str = "google";
 const ONEDRIVE: &str = "onedrive";
 const DOCUMENT: &str = "document";
+const WEBDAV: &str = "webdav";
 
 /// The built-in store plugins, one per [Location] kind.
 pub(crate) fn store_plugins() -> &'static [&'static dyn modules::StorePlugin] {
-    static PLUGINS: &[&'static dyn modules::StorePlugin] = &[&FolderPlugin, &DropboxPlugin, &GooglePlugin, &OneDrivePlugin, &DocumentPlugin];
+    static PLUGINS: &[&'static dyn modules::StorePlugin] = &[&FolderPlugin, &DropboxPlugin, &GooglePlugin, &OneDrivePlugin, &DocumentPlugin, &WebDavPlugin];
     PLUGINS
 }
 
@@ -178,6 +205,7 @@ struct DropboxPlugin;
 struct GooglePlugin;
 struct OneDrivePlugin;
 struct DocumentPlugin;
+struct WebDavPlugin;
 
 impl modules::StorePlugin for FolderPlugin {
     fn id(&self) -> &'static str {
@@ -326,6 +354,45 @@ impl modules::StorePlugin for OneDrivePlugin {
     }
 }
 
+impl modules::StorePlugin for WebDavPlugin {
+    fn id(&self) -> &'static str {
+        WEBDAV
+    }
+    fn title(&self) -> &'static str {
+        "WebDAV"
+    }
+    fn hint(&self) -> &'static str {
+        "A database file in a folder on a WebDAV server, such as a NAS."
+    }
+    fn needs_network(&self) -> bool {
+        true
+    }
+    fn list(&self) -> Result<Vec<CloudFile>, RemoteError> {
+        Ok(crate::webdav::list_databases()?.into_iter().map(|name| CloudFile { id: name.clone(), name }).collect())
+    }
+    fn create(&self, name: &str, bytes: &[u8]) -> Result<(Location, String), RemoteError> {
+        let revision = crate::webdav::WebDavFile { name: name.to_string() }.upload(bytes, None)?;
+        Ok((Location::WebDav { name: name.to_string() }, revision))
+    }
+    fn open(&self, location: &Location) -> Box<dyn Remote> {
+        let Location::WebDav { name } = location else { unreachable!("the WebDAV plugin opens a WebDAV file") };
+        Box::new(crate::webdav::WebDavFile { name: name.clone() })
+    }
+    fn provider(&self) -> Option<&'static crate::oauth::Provider> {
+        None
+    }
+    fn describe(&self, location: &Location) -> String {
+        let Location::WebDav { name } = location else { unreachable!("the WebDAV plugin describes a WebDAV file") };
+        match crate::webdav::connection() {
+            Some(connection) => format!("WebDAV: {}/{name}", connection.address.trim_end_matches('/')),
+            None => format!("WebDAV: {name}"),
+        }
+    }
+    fn name(&self) -> &'static str {
+        "the WebDAV server"
+    }
+}
+
 impl modules::StorePlugin for DocumentPlugin {
     fn id(&self) -> &'static str {
         DOCUMENT
@@ -381,13 +448,6 @@ impl Folder {
         let not_a_file = || RemoteError::Failed(format!("{} is not a file in a folder", self.path.display()));
         let name = self.path.file_name().ok_or_else(not_a_file)?.to_string_lossy().into_owned();
         let parent = self.path.parent().ok_or_else(not_a_file)?;
-        // SYNCKIT-CANDIDATE: a folder store that does not make its folder.
-        // SyncKit's store creates a missing folder when it is set up (OpenDAL's
-        // `fs` makes its root), and the folder then reads as empty: a share or a
-        // drive that is gone would get a fresh copy instead of being offline.
-        if parent.is_absolute() && !parent.is_dir() {
-            return Err(RemoteError::Offline(format!("{} can't be reached", parent.display())));
-        }
         Ok((synckit::Folder::new(parent).map_err(RemoteError::Failed)?, name))
     }
 }
@@ -417,30 +477,42 @@ impl Remote for Folder {
     /// reader never sees half of it. It compares the content just before:
     /// another device writing in between is not caught, which one person's
     /// devices rarely do.
-    // SYNCKIT-CANDIDATE: a folder store that leaves no `.synckit-tmp` folder
-    // behind; an empty one stays beside the person's file after a write.
     fn upload(&self, bytes: &[u8], expected: Option<&str>) -> Result<String, RemoteError> {
         let (store, name) = self.store()?;
-        let when = expected.map_or(Precondition::IfAbsent, |hash| Precondition::IfMatch(Revision::Hash(hash.into())));
+        let when = expected.map_or(Precondition::IfAbsent, |text| Precondition::IfMatch(revision_of(text)));
         store.put(&name, bytes, when).map(revision_text).map_err(remote_error)
     }
 }
 
-/// A SyncKit revision as the sync state keeps it: the tag or the hash alone.
-fn revision_text(revision: Revision) -> String {
+/// A SyncKit revision as the sync state keeps it: an ETag as the server
+/// gives it (`W/` marking a weak one), a content hash as hex, as a folder's
+/// revisions have always been kept.
+pub(crate) fn revision_text(revision: Revision) -> String {
     match revision {
-        Revision::Strong(tag) | Revision::Weak(tag) | Revision::Hash(tag) => tag,
+        Revision::Strong(tag) | Revision::Hash(tag) => tag,
+        Revision::Weak(tag) => format!("W/{tag}"),
+    }
+}
+
+/// The revision [revision_text] kept: a content hash is 64 hex digits, an
+/// ETag is quoted.
+pub(crate) fn revision_of(text: &str) -> Revision {
+    if text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Revision::Hash(text.to_string())
+    } else {
+        Revision::from_etag(text)
     }
 }
 
 /// A SyncKit store failure as the app's. Whatever the disk or the share
 /// answers (a share dropped mid-read, a full drive) is offline, as it always
 /// was for a folder: it may pass, and the sync tries again.
-fn remote_error(e: StoreError) -> RemoteError {
+pub(crate) fn remote_error(e: StoreError) -> RemoteError {
     match e.kind {
         Kind::Changed => RemoteError::Changed,
         Kind::SignIn | Kind::NotConnected => RemoteError::SignIn(e.message),
-        Kind::NotFound | Kind::Data | Kind::Unsupported => RemoteError::Failed(e.message),
+        // A certificate turned down does not pass by trying again.
+        Kind::NotFound | Kind::Data | Kind::Unsupported | Kind::Certificate => RemoteError::Failed(e.message),
         _ => RemoteError::Offline(e.message),
     }
 }
@@ -460,9 +532,7 @@ mod tests {
         let second = folder.upload(b"two", Some(&first)).unwrap();
         assert_eq!(folder.upload(b"three", Some(&first)), Err(RemoteError::Changed));
         assert_eq!(folder.revision(), Ok(Some(second)));
-        let files = std::fs::read_dir(dir.path()).unwrap().filter(|e| e.as_ref().unwrap().path().is_file()).count();
-        let temporary = std::fs::read_dir(dir.path().join(".synckit-tmp")).map_or(0, |entries| entries.count());
-        assert_eq!((files, temporary), (1, 0), "a temporary file was left behind");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "a temporary file or folder was left behind");
     }
 
     #[test]
@@ -476,6 +546,24 @@ mod tests {
         let folder = Folder { path };
         assert_eq!(folder.revision(), Ok(Some(linked.clone())));
         assert!(folder.upload(b"next", Some(&linked)).is_ok());
+    }
+
+    #[test]
+    fn revisions_read_back_as_they_were() {
+        let hash = crate::dbfile::hash_hex(b"base");
+        for revision in [Revision::Hash(hash), Revision::Strong("\"abc\"".into()), Revision::Weak("\"abc\"".into())] {
+            assert_eq!(revision_of(&revision_text(revision.clone())), revision);
+        }
+    }
+
+    #[test]
+    fn a_webdav_location_keeps_its_shape_in_the_state_file() {
+        let location = Location::WebDav { name: "base.kdbx".into() };
+        let text = serde_json::to_string(&location).unwrap();
+        assert_eq!(text, r#"{"kind":"webdav","name":"base.kdbx"}"#);
+        assert_eq!(serde_json::from_str::<Location>(&text).unwrap(), location);
+        assert_eq!(location.cloud(), Some(Cloud::WebDav));
+        assert_eq!(location.kind(), Cloud::WebDav.id());
     }
 
     #[test]
@@ -501,6 +589,7 @@ mod tests {
             Location::GoogleDrive { id: "1".into(), name: "a.kdbx".into() },
             Location::OneDrive { id: "1".into(), name: "a.kdbx".into() },
             Location::Document { uri: "content://a".into(), name: "a.kdbx".into() },
+            Location::WebDav { name: "a.kdbx".into() },
         ];
         for location in locations {
             assert!(store_plugins().iter().any(|plugin| plugin.id() == location.kind()), "{} has a plugin", location.kind());

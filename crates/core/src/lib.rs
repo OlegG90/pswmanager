@@ -43,3 +43,4 @@ pub mod syncs;
 pub mod updates;
 pub mod vault;
 pub mod webauthn;
+pub mod webdav;

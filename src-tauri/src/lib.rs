@@ -238,6 +238,8 @@ pub fn run() {
             syncing::sign_in_to_cloud,
             syncing::sync_with_cloud,
             syncing::cancel_cloud,
+            syncing::connect_webdav,
+            syncing::webdav_connection,
             syncing::stop_sync,
             syncing::sync_now,
             syncing::sync_status,
