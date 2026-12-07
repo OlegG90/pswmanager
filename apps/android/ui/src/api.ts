@@ -169,6 +169,8 @@ export const api = {
   syncNow: () => invoke<void>('sync_now'),
   lastSync: () => invoke<Synced | null>('last_sync'),
   signIn: (cloud: Cloud) => invoke<void>('sign_in', { cloud }),
+  /** Connects to the folder on a WebDAV server; kept once the server lists it. */
+  connectWebdav: (address: string, user: string, password: string) => invoke<void>('connect_webdav', { address, user, password }),
   /** Makes a new database and puts it in a store (with its visible copy in `folder`) or a folder. */
   createDatabase: (name: string, password: string, place: { kind: 'cloud'; cloud: Cloud; folder: Picked } | { kind: 'folder'; folder: Picked }) =>
     invoke<{ status: Status; copyProblem: string | null }>('create_database', { name, password, place }),

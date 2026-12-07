@@ -917,11 +917,12 @@ the app does not keep the remote file live: the database's local file is the wor
 moments the app **compares** it with the remote file and decides what to do. The window always shows what
 the last sync did.
 
-**Stores:** a LAN folder (`\\server\share\…`, e.g. a NAS), Dropbox, OneDrive, Google Drive. One remote file
-per app; each person uses their own account.
+**Stores:** a LAN folder (`\\server\share\…`, e.g. a NAS), a WebDAV server (a NAS reached from anywhere),
+Dropbox, OneDrive, Google Drive. One remote file per database; each person uses their own account.
 
 **What the app remembers** (in the state file): where the remote file is, the remote revision it last
-synced with (Dropbox `rev`, OneDrive `eTag`, Google Drive `version`, a LAN file's hash), and whether the
+synced with (Dropbox `rev`, OneDrive `eTag`, Google Drive `version`, a WebDAV file's `ETag`, a LAN file's
+hash), and whether the
 working copy has changed since that sync.
 
 **The decision:**
@@ -989,12 +990,27 @@ working copy has changed since that sync.
   changes wait meanwhile.
 - One account per store: databases synced with the same store share its sign-in. A store's account is
   signed out when no database in the list uses it any more.
+- **WebDAV**: one folder on one server for the app, like a cloud's app folder — its address
+  (`https://nas.local:5006/PswManager`), a user name and a password, entered in a form instead of the
+  browser. They are kept together in the Windows Credential Manager (the Android Keystore on the phone), and
+  only once the server has listed the folder with them, so a wrong server or password is said at once (a
+  folder that is not there yet lists as empty, and the first upload makes it).
+  The databases are the `.kdbx` files in that folder; **Open from WebDAV**, **Upload** and **Link** work as
+  for a cloud. It is reached through [SyncKit](https://github.com/OlegG90/synckit)'s WebDAV store: an
+  upload is a `PUT` the server refuses unless the file is still at the `ETag` the last sync saw
+  (`If-None-Match: *` for a new file), and a file's revision is read from the folder's listing, so an
+  unchanged file is not downloaded. `https://` is needed, except to a server on the home network or
+  Tailscale (a private address, a single-label or `.local` / `.lan` name, `100.64.0.0/10`, `*.ts.net`),
+  where `http://` is allowed and the form says the password then travels in the clear. A server with a
+  self-signed certificate is refused (a real one: `tailscale cert`, Let's Encrypt). A password that
+  changed on the server makes the sync ask to connect again: *Settings → Sync → Connect…* on Windows, the
+  sync sheet's *Sign in* on the phone.
 
 **Setting up sync for a database** (*Settings → Sync*, for the open database; opening a database from a
 store sets it up too):
 
 - **Upload to a store**: creates a new file there from this database (Dropbox's app folder, OneDrive's
-  app folder, Google Drive's PswManager folder, a file in a LAN folder) and syncs with it. It never replaces a file already there.
+  app folder, Google Drive's PswManager folder, the WebDAV folder, a file in a LAN folder) and syncs with it. It never replaces a file already there.
 - **Link to an existing remote file**: pick a file in the store. When it and the local file differ, the
   app asks what to do: **Merge both** (the usual KeePass merge, then upload), **Use the remote file** (it
   replaces the local file; the local one is kept as `<name>.kdbx.bak`), or **Keep the local file** (it
@@ -1004,11 +1020,11 @@ store sets it up too):
   Refused while the local file has changes the remote file lacks — unlocking syncs them first.
 - A LAN folder needs no account; the file in it is picked with the file dialog. It is reached through
   [SyncKit](https://github.com/OlegG90/synckit)'s folder store, the first part of the app's sync to move onto it
-  (SyncKit's spec §10, step 3); the clouds and Android's documents keep the app's own code for now. The
-  file is replaced through a temporary file in a `.synckit-tmp` folder beside it (the empty folder stays), and only after its content
-  is checked to be what the last sync left there. A folder that cannot be reached (a share that is offline,
+  (SyncKit's spec §10, step 3), as WebDAV is; the clouds and Android's documents keep the app's own code for now. The
+  file is replaced through a temporary file in a `.synckit-tmp` folder beside it (removed again once it is
+  empty), and only after its content is checked to be what the last sync left there. A folder that cannot be reached (a share that is offline,
   a drive that is gone) is offline, never empty: it is not made again.
-- Only the stores' own APIs are contacted.
+- Only the stores' own APIs (and the WebDAV server the user gave) are contacted.
 
 **Compatibility gate:** a file saved by PswManager must open in KeePassXC and in Keepass2Android, and a
 change made in Keepass2Android must merge back without loss — for a local file and through each supported
@@ -1053,7 +1069,8 @@ with code 2.
 - **Frontend:** plain TypeScript, no framework.
 - **Crates:** `keepass` (`save_kdbx4`), `zeroize`, `notify`, `zxcvbn`, `totp-lite`; `ureq` (native TLS)
   for site icons and the cloud APIs; the Windows Credential Manager for tokens; `synckit` (by its tag) for
-  the LAN folder, which brings rustls on ring, so an ARM64 build needs LLVM's clang (`.cargo/config.toml`).
+  the LAN folder and WebDAV; WebDAV brings rustls on ring, so an ARM64 build needs LLVM's clang
+  (`.cargo/config.toml`).
 - **Plugins:** single-instance, global-shortcut, autostart, opener, dialog. Clipboard handling is done in
   Rust, so it can set the history-exclusion formats and clear only its own value.
 - **Build:** Tauri bundling (MSI/NSIS) disabled; only `pswm.exe` is produced. `npm run build` builds it for

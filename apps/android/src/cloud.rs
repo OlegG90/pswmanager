@@ -1,4 +1,6 @@
-//! Cloud stores on the phone (Dropbox, OneDrive, Google Drive). Signing in is
+//! Cloud stores on the phone (Dropbox, OneDrive, Google Drive), and a WebDAV
+//! server, which is connected to with its address and a password
+//! ([connect_webdav]). Signing in to a cloud is
 //! the core's ([pswm_core::oauth]); the browser comes back to the app's own
 //! scheme instead of a loopback address, as registered with each store: a host
 //! per store (`io.github.olegg90.pswmanager://dropbox`, `…://onedrive`), and
@@ -6,7 +8,7 @@
 
 use crate::app::{adopt, off_main, Status};
 use crate::documents::Picked;
-use pswm_core::modules;
+use pswm_core::{modules, webdav};
 use pswm_core::oauth::Pending;
 use pswm_core::remote::{Cloud, CloudFile, RemoteError};
 use pswm_core::session::Session;
@@ -27,6 +29,7 @@ fn redirect(cloud: Cloud) -> String {
         Cloud::Dropbox => format!("{SCHEME}://dropbox"),
         Cloud::OneDrive => format!("{SCHEME}://onedrive"),
         Cloud::Google => format!("{SCHEME}:/oauth2redirect"),
+        Cloud::WebDav => unreachable!("a WebDAV server is connected to without the browser"),
     }
 }
 
@@ -45,7 +48,8 @@ struct SignedIn {
 pub fn sign_in(app: AppHandle, cloud: Cloud) -> Result<(), String> {
     // A store turned off in Settings › Modules: no browser opens (#412).
     modules::check_cloud(&app.state::<Store>(), cloud)?;
-    let pending = cloud.provider().start(&redirect(cloud))?;
+    let provider = cloud.provider().ok_or("Connect to the WebDAV server with its address and password")?;
+    let pending = provider.start(&redirect(cloud))?;
     app.opener().open_url(&pending.url, None::<&str>).map_err(|e| e.to_string())?;
     *app.state::<SignIn>().0.lock().unwrap() = Some((cloud, pending));
     Ok(())
@@ -74,9 +78,21 @@ pub fn on_open_url(app: &AppHandle, url: &str) {
     let (app, url) = (app.clone(), url.to_string());
     tauri::async_runtime::spawn_blocking(move || {
         // The core checks it answers this sign-in (its state).
-        let error = cloud.provider().finish(&pending, &url).err();
+        let error = cloud.provider().and_then(|provider| provider.finish(&pending, &url).err());
         let _ = app.emit("signed-in", SignedIn { error });
     });
+}
+
+/// Connects to the folder on a WebDAV server with its address and a login,
+/// kept once the server lists the folder with it.
+#[tauri::command]
+pub async fn connect_webdav(app: AppHandle, address: String, user: String, password: String) -> Result<(), String> {
+    let password = zeroize::Zeroizing::new(password);
+    off_main(move || {
+        modules::check_cloud(&app.state::<Store>(), Cloud::WebDav)?;
+        webdav::connect(&address, &user, &password).map_err(|e| e.message())
+    })
+    .await
 }
 
 /// The databases in the app's folder in `cloud`.
@@ -135,7 +151,7 @@ pub async fn sync_with_cloud(app: AppHandle, cloud: Cloud, file: Option<CloudFil
                     let bytes = std::fs::read(&working).map_err(|e| format!("Cannot read the database: {e}"))?;
                     let name = pswm_core::remote::file_name(&working);
                     let (location, revision) = cloud.create(&name, &bytes).map_err(|e| match e {
-                        RemoteError::Changed => format!("{name} is in {} already: choose it instead", cloud.provider().name),
+                        RemoteError::Changed => format!("{name} is in {} already: choose it instead", cloud.name()),
                         e => e.message(),
                     })?;
                     sync::attach(&store, &working, location, revision, &bytes)?;

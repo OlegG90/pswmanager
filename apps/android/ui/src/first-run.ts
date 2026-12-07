@@ -25,7 +25,7 @@ export function chooseScreen() {
     el('h1', {}, 'Choose your database'),
     el('p', {}, 'PswManager opens one KeePass (KDBX 4) file. The same file opens in PswManager on Windows and in KeePassXC.'),
     ...clouds().map((cloud) => el('button', { type: 'button', className: 'card', onclick: () => void cloudScreen(cloud) }, `Sync with ${STORES[cloud].name}`,
-      el('small', {}, `Sign in once. The file lives in ${STORES[cloud].folder}; a working copy stays on this phone.`))),
+      el('small', {}, `${cloud === 'webdav' ? 'Connect' : 'Sign in'} once. The file lives in ${STORES[cloud].folder}; a working copy stays on this phone.`))),
     local,
     el('button', { type: 'button', className: 'card', onclick: () => newDatabaseScreen() }, 'Create a new database',
       el('small', {}, 'With a master password; it goes to a cloud store or a folder on this phone.')),
@@ -96,7 +96,7 @@ async function cloudScreen(cloud: Cloud) {
   const error = errorLine()
   const back = iconButton('back', 'Back', chooseScreen)
   const waiting = el('p', {}, `Waiting for ${name}…`)
-  show([el('header', { className: 'bar' }, back, el('h1', {}, name)), el('p', { className: 'muted' }, 'Sign-in opens in the browser. Nothing is uploaded.'), waiting, error.line], chooseScreen)
+  show([el('header', { className: 'bar' }, back, el('h1', {}, name)), el('p', { className: 'muted' }, cloud === 'webdav' ? 'Connect with the folder’s address and your login. Nothing is uploaded.' : 'Sign-in opens in the browser. Nothing is uploaded.'), waiting, error.line], chooseScreen)
   try {
     await signIn(cloud)
     filesScreen(cloud, await api.cloudFiles(cloud))

@@ -597,7 +597,7 @@ pub(crate) fn cloud_in_use(store: &Store, cloud: remote::Cloud) -> bool {
 /// signed out if no other database uses it, and the sync status starts afresh.
 pub(crate) fn forget_if_unused(app: &AppHandle, cloud: Option<remote::Cloud>) {
     if let Some(cloud) = cloud.filter(|c| !cloud_in_use(&app.state(), *c)) {
-        cloud.provider().sign_out();
+        cloud.sign_out();
     }
     sync::reset(app);
 }

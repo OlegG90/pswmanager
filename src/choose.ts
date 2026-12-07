@@ -2,6 +2,7 @@ import { api, type Cloud, type Status } from './api'
 import { button, busyButton, el, enterPresses, errorLine } from './dom'
 import { askText, beforeExtension, choose } from './modal'
 import { createDatabase } from './new-database'
+import { signInTo } from './sync-setup'
 
 type Source = 'new' | 'local' | 'folder' | Cloud
 
@@ -12,12 +13,14 @@ const SOURCES: [Source, string, string][] = [
   ['dropbox', 'Open from Dropbox', 'Sign in; pick a file in Apps/PswManager Sync. It is copied to a file on this PC that stays in step with it.'],
   ['google', 'Open from Google Drive', 'Sign in; pick a file in the PswManager folder of your Drive. PswManager sees only the files it put there.'],
   ['onedrive', 'Open from OneDrive', 'Sign in; pick a file in Apps/PswManager of your OneDrive. It is copied to a file on this PC that stays in step with it.'],
+  ['webdav', 'Open from WebDAV', 'Connect to a folder on a WebDAV server such as a NAS; pick a file there. It is copied to a file on this PC that stays in step with it.'],
 ]
 
 const CLOUDS: Record<Cloud, { name: string; where: string }> = {
   dropbox: { name: 'Dropbox', where: 'the Dropbox app folder' },
   google: { name: 'Google Drive', where: 'the PswManager folder of your Google Drive' },
   onedrive: { name: 'OneDrive', where: 'Apps/PswManager in your OneDrive' },
+  webdav: { name: 'WebDAV', where: 'the WebDAV folder' },
 }
 
 export interface ChooseOptions {
@@ -27,15 +30,17 @@ export interface ChooseOptions {
   back: () => void
 }
 
-/** Signs in to a cloud store in the browser, then asks which file to sync
- *  with. Giving up on the way signs out again; null when the user did. */
+/** Signs in to a cloud store (or connects to a WebDAV server), then asks
+ *  which file to sync with. Giving up on the way signs out again; null when
+ *  the user did. */
 async function syncWithCloud(cloud: Cloud, waiting: HTMLElement): Promise<Status | null> {
-  const { name, where } = CLOUDS[cloud]
-  waiting.replaceChildren(`Finish signing in to ${name} in the browser… `,
-    button('Cancel', 'Stop waiting for the browser', () => api.cancelCloud(cloud)))
-  waiting.hidden = false
+  const { where } = CLOUDS[cloud]
   try {
-    const offer = await api.signInToCloud(cloud).finally(() => (waiting.hidden = true))
+    const offer = await signInTo(cloud, waiting)
+    if (!offer) {
+      await api.cancelCloud(cloud)
+      return null
+    }
     if (!offer.files.length) {
       throw new Error(`There is no .kdbx file in ${where}: to put a database there, open it and use Settings → Sync → Upload`)
     }

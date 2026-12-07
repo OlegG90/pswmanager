@@ -104,6 +104,7 @@ pub fn setup(builder: Builder<Wry>) -> Builder<Wry> {
             crate::syncing::sync_if_pending,
             cloud::sign_in,
             cloud::cloud_files,
+            cloud::connect_webdav,
             cloud::open_cloud_file,
             cloud::sync_with_cloud,
             crate::create::create_database,
@@ -259,8 +260,8 @@ async fn forget_database(app: AppHandle) -> Result<Status, String> {
                 let _ = std::fs::remove_file(pswm_core::dbfile::sibling(&current.file, suffix));
             }
             // Every store: one whose syncing was stopped is signed in still.
-            for cloud in [Cloud::Dropbox, Cloud::OneDrive, Cloud::Google] {
-                cloud.provider().sign_out();
+            for cloud in [Cloud::Dropbox, Cloud::OneDrive, Cloud::Google, Cloud::WebDav] {
+                cloud.sign_out();
             }
             crate::visible::forget(&store)?;
             forget_key_file(&store)?;

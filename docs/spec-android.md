@@ -89,8 +89,7 @@ database's **remote file**, synced with the working copy by the same rules as a 
 on Windows (*Synchronisation with a remote store* in `spec.md`). Android's pickers refuse some folders for
 every app (one named *Data*, say): with **All files access** turned on for PswManager (asked for only then,
 as for a key file), the phone's folders are browsed in the app instead, and the file chosen is synced by its
-path, as a LAN folder's file is on Windows (through SyncKit's folder store, as there, which leaves an
-empty `.synckit-tmp` folder beside the file after an upload):
+path, as a LAN folder's file is on Windows (through SyncKit's folder store, as there):
 
 - Its revision is the hash of its content (Android's modification times and sizes cannot always tell an
   edit), so a change made elsewhere — Keepass2Android, Syncthing, another app — is seen at the next sync.
@@ -106,7 +105,7 @@ empty `.synckit-tmp` folder beside the file after an upload):
 The screens in the mockups `1a`–`1d`:
 
 1. **Choose your database:** *Sync with Dropbox*, *Sync with OneDrive*, *Sync with Google Drive* (stage A4),
-   *Open a local file*, or **Create a new database** (#146): a name and a master password (twice, with the
+   *Sync with WebDAV*, *Open a local file*, or **Create a new database** (#146): a name and a master password (twice, with the
    strength indicator, the eye and the rules for a new master password of `spec.md`, #224; a key file can be added later on Windows), made by the core as on Windows, then where it
    lives: uploaded to a cloud store's app folder as a new file (with a visible copy in a folder on the phone,
    synced from the start), or a new local file in a folder on the phone. A file of the same name already there
@@ -543,6 +542,11 @@ background.
 - The refresh token is kept in the app's private storage, **encrypted with a key in the Android Keystore**
   (not bound to a biometric, so the background upload can use it). *Use another database…* deletes it; the
   working copy stays.
+- **A WebDAV server** is connected to as on Windows (*WebDAV* in `spec.md`): a sheet asks for the folder's
+  address, the user name and the password instead of the browser, and they are kept, encrypted the same
+  way, once the server has listed the folder with them. From then on it is one more store, with a working
+  copy and a visible copy like a cloud's; the sync sheet's *Sign in* asks for them again when the server
+  turns the password down.
 
 ## State
 

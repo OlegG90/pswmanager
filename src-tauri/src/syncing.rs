@@ -2,7 +2,7 @@
 //! sync now. The syncs themselves run in `sync`.
 use crate::databases::{can_switch, choose, cloud_in_use, cloud_of, forget_if_unused, save_as, Status};
 use crate::{hello, pick, sync};
-use pswm_core::{dbfile, modules, oauth, remote};
+use pswm_core::{dbfile, modules, oauth, remote, webdav};
 use pswm_core::session::Session;
 use pswm_core::store::Store;
 use pswm_core::vault::Vault;
@@ -40,20 +40,48 @@ pub(crate) struct CloudFiles {
 }
 
 /// Signs in to a cloud store in the browser, then lists the databases there
-/// and the local one that could be uploaded instead.
+/// and the local one that could be uploaded instead. A WebDAV server signs in
+/// with [connect_webdav]; here it is only listed.
 #[tauri::command(async)]
 pub fn sign_in_to_cloud(app: AppHandle, cloud: remote::Cloud) -> Result<CloudFiles, String> {
     // Also from the settings of an unlocked database (Upload, Link); opening
     // one from the store checks the switch itself. A store turned off in
     // Settings › Modules is refused before the browser opens (#412).
-    modules::check_cloud(&app.state::<Store>(), cloud)?;
-    if sync::is_running(&app) {
-        return Err("A sync is running; try again in a moment".into());
+    may_sign_in(&app, cloud)?;
+    if let Some(provider) = cloud.provider() {
+        provider.sign_in(|url| app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string()))?;
     }
-    cloud.provider().sign_in(|url| app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string()))?;
     let files = cloud.list().map_err(|e| e.message())?;
     let upload = local_database(&app.state::<Store>()).map(|p| remote::file_name(&p));
     Ok(CloudFiles { files, upload })
+}
+
+/// A store turned off in Settings › Modules (#412), or a sync running, keeps
+/// the account as it is.
+fn may_sign_in(app: &AppHandle, cloud: remote::Cloud) -> Result<(), String> {
+    modules::check_cloud(&app.state::<Store>(), cloud)?;
+    if sync::is_running(app) {
+        return Err("A sync is running; try again in a moment".into());
+    }
+    Ok(())
+}
+
+/// Connects to the folder on a WebDAV server with its address and a login
+/// (kept once the server lists the folder with it), then lists the databases
+/// there as [sign_in_to_cloud] does.
+#[tauri::command(async)]
+pub fn connect_webdav(app: AppHandle, address: String, user: String, password: String) -> Result<CloudFiles, String> {
+    let password = zeroize::Zeroizing::new(password);
+    // Before the login is kept, not only before the files are listed.
+    may_sign_in(&app, remote::Cloud::WebDav)?;
+    webdav::connect(&address, &user, &password).map_err(|e| e.message())?;
+    sign_in_to_cloud(app, remote::Cloud::WebDav)
+}
+
+/// The WebDAV server the app is connected to, for the connect form.
+#[tauri::command]
+pub fn webdav_connection() -> Option<webdav::Connection> {
+    webdav::connection()
 }
 
 /// The user gave up on a cloud store: stops waiting for the browser, and
@@ -62,7 +90,7 @@ pub fn sign_in_to_cloud(app: AppHandle, cloud: remote::Cloud) -> Result<CloudFil
 pub fn cancel_cloud(app: AppHandle, cloud: remote::Cloud) {
     oauth::cancel_sign_in();
     if !cloud_in_use(&app.state(), cloud) {
-        cloud.provider().sign_out();
+        cloud.sign_out();
     }
 }
 
@@ -94,7 +122,7 @@ pub fn sync_with_cloud(
             let name = remote::file_name(&current);
             let (location, revision) = match cloud.create(&name, &bytes) {
                 Ok(created) => created,
-                Err(remote::RemoteError::Changed) => return Err(format!("{name} is already in {}: choose it instead", cloud.provider().name)),
+                Err(remote::RemoteError::Changed) => return Err(format!("{name} is already in {}: choose it instead", cloud.name())),
                 Err(e) => return Err(e.message()),
             };
             sync::attach(&store, &current, location, revision, &bytes)?;

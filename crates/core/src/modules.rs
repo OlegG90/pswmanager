@@ -258,7 +258,7 @@ pub fn check_exporter(store: &Store, format: Format) -> Result<(), String> {
 /// opens and no remote file is made for nothing.
 pub fn check_cloud(store: &Store, cloud: Cloud) -> Result<(), String> {
     if is_off(store, "stores", cloud.id()) {
-        return Err(store_turned_off(cloud.provider().name));
+        return Err(store_turned_off(cloud.provider().map_or("WebDAV", |p| p.name)));
     }
     Ok(())
 }
@@ -314,7 +314,7 @@ mod tests {
     #[test]
     fn store_plugins_cover_every_kind() {
         let ids: Vec<&str> = crate::remote::store_plugins().iter().map(|plugin| plugin.id()).collect();
-        assert_eq!(ids, ["folder", "dropbox", "google", "onedrive", "document"]);
+        assert_eq!(ids, ["folder", "dropbox", "google", "onedrive", "webdav", "document"]);
         for plugin in crate::remote::store_plugins() {
             assert!(!plugin.name().is_empty());
             assert!(!plugin.title().is_empty());
@@ -357,7 +357,8 @@ mod tests {
         let store = Store::load(dir.path().join("pswm.json"));
         let stores = |store: &Store| list(store).into_iter().filter(|m| m.kind == "stores").map(|m| (m.id, m.optional, m.in_use)).collect::<Vec<_>>();
         assert_eq!(stores(&store), [
-            ("folder".into(), false, false), ("dropbox".into(), true, false), ("google".into(), true, false), ("onedrive".into(), true, false), ("document".into(), false, false),
+            ("folder".into(), false, false), ("dropbox".into(), true, false), ("google".into(), true, false), ("onedrive".into(), true, false), ("webdav".into(), true, false),
+            ("document".into(), false, false),
         ]);
         let refused = Settings::of(&store).set("disabledModules", serde_json::json!(["stores:folder"])).unwrap_err();
         assert_eq!(refused, "Folder cannot be turned off");

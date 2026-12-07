@@ -63,7 +63,7 @@ const siteIcons = siteIconCache(api.icon, (host, icon) => {
 
 // ---------------------------------------------------------------- unlock
 
-const SYNC_KINDS = { folder: 'Synced with a folder', dropbox: 'Synced with Dropbox', google: 'Synced with Google Drive', onedrive: 'Synced with OneDrive' }
+const SYNC_KINDS = { folder: 'Synced with a folder', dropbox: 'Synced with Dropbox', google: 'Synced with Google Drive', onedrive: 'Synced with OneDrive', webdav: 'Synced with WebDAV' }
 
 function showStatus(status: Status) {
   const synced = status.syncedWith
