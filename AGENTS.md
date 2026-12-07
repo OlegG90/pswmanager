@@ -49,6 +49,10 @@ it is consumed by tag, like Book Reader does.
   entries, KDBX or KeePass in it. Name another app that could use it, or say there is none.
 - Don't design SyncKit's API in this repository's PRs. Once SyncKit has a tag with the change, a PR here
   bumps the tag, removes the workaround and updates this app's row in SyncKit's `docs/consumers.md`.
+- **Keeping up with SyncKit is this app's work.** SyncKit's CI does not build PswManager, and a new minor
+  version (0.x) may break its API. The app stays on its tag until a PR here moves it; that PR makes the
+  changes listed in the *Apps* section of SyncKit's PRs since the old tag. Layouts and credential keys
+  already in stores never change without a migration on SyncKit's side.
 
 ## Workflow
 
