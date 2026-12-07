@@ -378,9 +378,9 @@ pub struct Folder {
 impl Folder {
     /// SyncKit's store on the file's folder, and the file's name in it.
     fn store(&self) -> Result<(synckit::Folder, String), RemoteError> {
-        let name = self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let parent = self.path.parent().filter(|_| !name.is_empty());
-        let parent = parent.ok_or_else(|| RemoteError::Failed(format!("{} is not a file in a folder", self.path.display())))?;
+        let not_a_file = || RemoteError::Failed(format!("{} is not a file in a folder", self.path.display()));
+        let name = self.path.file_name().ok_or_else(not_a_file)?.to_string_lossy().into_owned();
+        let parent = self.path.parent().ok_or_else(not_a_file)?;
         // SYNCKIT-CANDIDATE: a folder store that does not make its folder.
         // SyncKit's store creates a missing folder when it is set up (OpenDAL's
         // `fs` makes its root), and the folder then reads as empty: a share or a
@@ -433,13 +433,15 @@ fn revision_text(revision: Revision) -> String {
     }
 }
 
-/// A SyncKit store failure as the app's: what passes is offline.
+/// A SyncKit store failure as the app's. Whatever the disk or the share
+/// answers (a share dropped mid-read, a full drive) is offline, as it always
+/// was for a folder: it may pass, and the sync tries again.
 fn remote_error(e: StoreError) -> RemoteError {
     match e.kind {
         Kind::Changed => RemoteError::Changed,
-        Kind::Offline | Kind::Busy | Kind::RateLimited { .. } => RemoteError::Offline(e.message),
         Kind::SignIn | Kind::NotConnected => RemoteError::SignIn(e.message),
-        _ => RemoteError::Failed(e.message),
+        Kind::Data | Kind::Unsupported => RemoteError::Failed(e.message),
+        _ => RemoteError::Offline(e.message),
     }
 }
 

@@ -1005,7 +1005,7 @@ store sets it up too):
 - A LAN folder needs no account; the file in it is picked with the file dialog. It is reached through
   [SyncKit](https://github.com/OlegG90/synckit)'s folder store, the first part of the app's sync to move onto it
   (SyncKit's spec §10, step 3); the clouds and Android's documents keep the app's own code for now. The
-  file is replaced through a temporary file in a `.synckit-tmp` folder beside it, and only after its content
+  file is replaced through a temporary file in a `.synckit-tmp` folder beside it (the empty folder stays), and only after its content
   is checked to be what the last sync left there. A folder that cannot be reached (a share that is offline,
   a drive that is gone) is offline, never empty: it is not made again.
 - Only the stores' own APIs are contacted.
