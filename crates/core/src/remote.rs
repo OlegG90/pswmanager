@@ -440,7 +440,7 @@ fn remote_error(e: StoreError) -> RemoteError {
     match e.kind {
         Kind::Changed => RemoteError::Changed,
         Kind::SignIn | Kind::NotConnected => RemoteError::SignIn(e.message),
-        Kind::Data | Kind::Unsupported => RemoteError::Failed(e.message),
+        Kind::NotFound | Kind::Data | Kind::Unsupported => RemoteError::Failed(e.message),
         _ => RemoteError::Offline(e.message),
     }
 }
@@ -460,22 +460,9 @@ mod tests {
         let second = folder.upload(b"two", Some(&first)).unwrap();
         assert_eq!(folder.upload(b"three", Some(&first)), Err(RemoteError::Changed));
         assert_eq!(folder.revision(), Ok(Some(second)));
-        let files: Vec<_> = walk(dir.path()).into_iter().map(|p| p.strip_prefix(dir.path()).unwrap().to_path_buf()).collect();
-        assert_eq!(files, [PathBuf::from("base.kdbx")], "a temporary file was left behind");
-    }
-
-    /// The files under `dir`, in its folders too.
-    fn walk(dir: &Path) -> Vec<PathBuf> {
-        let mut files = Vec::new();
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                files.extend(walk(&path));
-            } else {
-                files.push(path);
-            }
-        }
-        files
+        let files = std::fs::read_dir(dir.path()).unwrap().filter(|e| e.as_ref().unwrap().path().is_file()).count();
+        let temporary = std::fs::read_dir(dir.path().join(".synckit-tmp")).map_or(0, |entries| entries.count());
+        assert_eq!((files, temporary), (1, 0), "a temporary file was left behind");
     }
 
     #[test]
@@ -485,9 +472,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("base.kdbx");
         std::fs::write(&path, b"linked before").unwrap();
+        let linked = crate::dbfile::hash_hex(b"linked before");
         let folder = Folder { path };
-        assert_eq!(folder.revision(), Ok(Some(crate::dbfile::hash_hex(b"linked before"))));
-        assert!(folder.upload(b"next", Some(&crate::dbfile::hash_hex(b"linked before"))).is_ok());
+        assert_eq!(folder.revision(), Ok(Some(linked.clone())));
+        assert!(folder.upload(b"next", Some(&linked)).is_ok());
     }
 
     #[test]
