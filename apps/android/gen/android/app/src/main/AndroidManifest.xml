@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- A WebDAV server on the home network (a NAS): Android 17 keeps apps
+         that target it off the local network until the user allows it, asked
+         when such a server is connected to (SystemPlugin.localNetwork). -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- All files access: offered when something is to be chosen on the
          phone, as Android's pickers hide some folders (one named Data, say);
          never granted without the user turning it on. The Play build leaves it
