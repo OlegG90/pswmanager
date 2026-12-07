@@ -38,6 +38,14 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc, aarch64-pc-windows-msvc
 
+      # ring (under SyncKit's rustls) compiles C with clang for ARM64; .cargo/config.toml points at
+      # LLVM's default place, which the runner image usually has already.
+      - name: LLVM for ARM64
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:/Program Files/LLVM/bin/clang.exe")) { choco install llvm -y --no-progress }
+          & "C:/Program Files/LLVM/bin/clang.exe" --version
+
       - run: npm ci
       - run: npm test
       # Google Drive's OAuth client secret: not a secret for installed apps,

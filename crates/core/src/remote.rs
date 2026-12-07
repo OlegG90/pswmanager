@@ -1,12 +1,10 @@
 //! Where a synced database lives besides this PC: a store the app reads and
 //! writes whole files in, each version marked by a revision.
 
-use crate::dbfile::{hash_hex, hex, replace_file, sibling};
 use crate::modules;
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use synckit::{Kind, Precondition, Revision, Store, StoreError};
 
 /// Why talking to a store failed.
 #[derive(Debug, PartialEq)]
@@ -371,51 +369,79 @@ pub fn file_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty()).unwrap_or_else(|| "database.kdbx".into())
 }
 
-/// A file in a folder; its revision is the hash of its content.
+/// A file in a folder, reached through SyncKit's folder store; its revision
+/// is the SHA-256 of its content, as the sync state has always kept it.
 pub struct Folder {
     pub path: PathBuf,
 }
 
 impl Folder {
-    fn read(&self) -> Result<Option<Vec<u8>>, RemoteError> {
-        match fs::read(&self.path) {
-            Ok(bytes) => Ok(Some(bytes)),
-            // A missing file in a folder that is there: nothing uploaded yet.
-            Err(e) if e.kind() == ErrorKind::NotFound && self.folder().is_dir() => Ok(None),
-            Err(e) => Err(RemoteError::Offline(format!("Cannot reach {}: {e}", self.path.display()))),
+    /// SyncKit's store on the file's folder, and the file's name in it.
+    fn store(&self) -> Result<(synckit::Folder, String), RemoteError> {
+        let not_a_file = || RemoteError::Failed(format!("{} is not a file in a folder", self.path.display()));
+        let name = self.path.file_name().ok_or_else(not_a_file)?.to_string_lossy().into_owned();
+        let parent = self.path.parent().ok_or_else(not_a_file)?;
+        // SYNCKIT-CANDIDATE: a folder store that does not make its folder.
+        // SyncKit's store creates a missing folder when it is set up (OpenDAL's
+        // `fs` makes its root), and the folder then reads as empty: a share or a
+        // drive that is gone would get a fresh copy instead of being offline.
+        if parent.is_absolute() && !parent.is_dir() {
+            return Err(RemoteError::Offline(format!("{} can't be reached", parent.display())));
         }
-    }
-
-    fn folder(&self) -> &Path {
-        self.path.parent().unwrap_or(Path::new("."))
+        Ok((synckit::Folder::new(parent).map_err(RemoteError::Failed)?, name))
     }
 }
 
+// SYNCKIT-CANDIDATE: class A (SyncKit's spec §6.1). Deciding between the
+// working copy and the remote file, and the KeePass merge, are still the
+// app's ([crate::sync]); SyncKit only reaches the file.
 impl Remote for Folder {
     fn revision(&self) -> Result<Option<String>, RemoteError> {
-        Ok(self.read()?.map(|bytes| hash_hex(&bytes)))
+        let (store, name) = self.store()?;
+        match store.get(&name) {
+            Ok((_, revision)) => Ok(Some(revision_text(revision))),
+            // A missing file in a folder that is there: nothing uploaded yet.
+            // A folder that is not there is offline, never empty.
+            Err(e) if e.kind == Kind::NotFound => Ok(None),
+            Err(e) => Err(remote_error(e)),
+        }
     }
 
     fn download(&self) -> Result<(Vec<u8>, String), RemoteError> {
-        let bytes = self.read()?.ok_or_else(|| RemoteError::Failed(format!("{} is not there", self.path.display())))?;
-        let revision = hash_hex(&bytes);
-        Ok((bytes, revision))
+        let (store, name) = self.store()?;
+        let (bytes, revision) = store.get(&name).map_err(remote_error)?;
+        Ok((bytes, revision_text(revision)))
     }
 
-    /// Written beside the file and renamed over it, so a reader never sees
-    /// half of it. The check and the rename are not one step: another device
-    /// writing in between is not caught, which one person's devices rarely do.
+    /// SyncKit writes a temporary file and renames it over the file, so a
+    /// reader never sees half of it. It compares the content just before:
+    /// another device writing in between is not caught, which one person's
+    /// devices rarely do.
+    // SYNCKIT-CANDIDATE: a folder store that leaves no `.synckit-tmp` folder
+    // behind; an empty one stays beside the person's file after a write.
     fn upload(&self, bytes: &[u8], expected: Option<&str>) -> Result<String, RemoteError> {
-        if self.revision()?.as_deref() != expected {
-            return Err(RemoteError::Changed);
-        }
-        // Named for this upload only: another device may be uploading too.
-        let mut unique = [0u8; 8];
-        getrandom::fill(&mut unique).map_err(|e| RemoteError::Failed(format!("No random numbers: {e}")))?;
-        let tmp = sibling(&self.path, &format!(".{}.pswm-tmp", hex(&unique)));
-        replace_file(&self.path, &tmp, bytes)
-            .map_err(|e| RemoteError::Offline(format!("Cannot write {}: {e}", self.path.display())))?;
-        Ok(hash_hex(bytes))
+        let (store, name) = self.store()?;
+        let when = expected.map_or(Precondition::IfAbsent, |hash| Precondition::IfMatch(Revision::Hash(hash.into())));
+        store.put(&name, bytes, when).map(revision_text).map_err(remote_error)
+    }
+}
+
+/// A SyncKit revision as the sync state keeps it: the tag or the hash alone.
+fn revision_text(revision: Revision) -> String {
+    match revision {
+        Revision::Strong(tag) | Revision::Weak(tag) | Revision::Hash(tag) => tag,
+    }
+}
+
+/// A SyncKit store failure as the app's. Whatever the disk or the share
+/// answers (a share dropped mid-read, a full drive) is offline, as it always
+/// was for a folder: it may pass, and the sync tries again.
+fn remote_error(e: StoreError) -> RemoteError {
+    match e.kind {
+        Kind::Changed => RemoteError::Changed,
+        Kind::SignIn | Kind::NotConnected => RemoteError::SignIn(e.message),
+        Kind::NotFound | Kind::Data | Kind::Unsupported => RemoteError::Failed(e.message),
+        _ => RemoteError::Offline(e.message),
     }
 }
 
@@ -434,7 +460,28 @@ mod tests {
         let second = folder.upload(b"two", Some(&first)).unwrap();
         assert_eq!(folder.upload(b"three", Some(&first)), Err(RemoteError::Changed));
         assert_eq!(folder.revision(), Ok(Some(second)));
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "a temporary file was left behind");
+        let files = std::fs::read_dir(dir.path()).unwrap().filter(|e| e.as_ref().unwrap().path().is_file()).count();
+        let temporary = std::fs::read_dir(dir.path().join(".synckit-tmp")).map_or(0, |entries| entries.count());
+        assert_eq!((files, temporary), (1, 0), "a temporary file was left behind");
+    }
+
+    #[test]
+    fn a_folder_keeps_the_revisions_it_always_had() {
+        // The sync state of a database linked before SyncKit names its file
+        // by the hash of its content; the store must name it the same way.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("base.kdbx");
+        std::fs::write(&path, b"linked before").unwrap();
+        let linked = crate::dbfile::hash_hex(b"linked before");
+        let folder = Folder { path };
+        assert_eq!(folder.revision(), Ok(Some(linked.clone())));
+        assert!(folder.upload(b"next", Some(&linked)).is_ok());
+    }
+
+    #[test]
+    fn a_path_without_a_folder_fails_instead_of_panicking() {
+        let folder = Folder { path: PathBuf::from("base.kdbx") };
+        assert!(matches!(folder.revision(), Err(RemoteError::Failed(_))));
     }
 
     #[test]
@@ -442,6 +489,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let folder = Folder { path: dir.path().join("gone").join("base.kdbx") };
         assert!(matches!(folder.revision(), Err(RemoteError::Offline(_))));
+        assert!(matches!(folder.upload(b"one", None), Err(RemoteError::Offline(_))));
+        assert!(!dir.path().join("gone").exists(), "the folder was made");
     }
 
     #[test]

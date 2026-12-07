@@ -31,6 +31,10 @@ rqrr = { version = "0.11", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.11"
+# The sync library shared with Book Reader, by its tag (AGENTS.md › SyncKit): the folder store so far.
+# SYNCKIT-CANDIDATE: a folder store without the HTTP / TLS stack. `folder` alone still brings
+# OpenDAL's reqwest transport and rustls on ring, so an ARM64 build needs clang (.cargo/config.toml).
+synckit = { git = "https://github.com/OlegG90/synckit", tag = "v0.2.1", default-features = false, features = ["folder"] }
 totp-lite = "2.0.1"
 ureq = { version = "3.2.1", default-features = false, features = ["gzip"] }
 url = "2"
