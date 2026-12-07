@@ -100,6 +100,23 @@ pub async fn connect_webdav(app: AppHandle, address: String, user: String, passw
     .await
 }
 
+/// The WebDAV server the app is connected to, for the connect form.
+#[tauri::command]
+pub fn webdav_connection() -> Option<webdav::Connection> {
+    webdav::connection()
+}
+
+/// Forgets the WebDAV login; refused while the database syncs with the server,
+/// which would then ask to connect at every sync.
+#[tauri::command]
+pub fn disconnect_webdav(app: AppHandle) -> Result<(), String> {
+    if app.state::<Store>().read(|s| s.remote().and_then(|r| r.location.cloud())) == Some(Cloud::WebDav) {
+        return Err("This database syncs with the WebDAV server: stop syncing first".into());
+    }
+    webdav::disconnect();
+    Ok(())
+}
+
 /// The databases in the app's folder in `cloud`.
 #[tauri::command]
 pub async fn cloud_files(cloud: Cloud) -> Result<Vec<CloudFile>, String> {

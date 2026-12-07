@@ -551,6 +551,8 @@ export const api = {
   connectWebdav: (address: string, user: string, password: string) =>
     invoke<CloudFiles>('connect_webdav', { address, user, password }),
   webdavConnection: () => invoke<WebDavConnection | null>('webdav_connection'),
+  /** Forgets the WebDAV login; refused while a database syncs with it. */
+  disconnectWebdav: () => invoke<void>('disconnect_webdav'),
   /** Opens `file` there into `local` on this PC; with no file, uploads the current local database and syncs it. */
   syncWithCloud: (cloud: Cloud, file: CloudFile | null, local: string | null) =>
     invoke<Status>('sync_with_cloud', { cloud, file, local }),

@@ -84,6 +84,17 @@ pub fn webdav_connection() -> Option<webdav::Connection> {
     webdav::connection()
 }
 
+/// Forgets the WebDAV login; refused while a database in the list syncs with
+/// the server, which would then ask to connect at every sync.
+#[tauri::command(async)]
+pub fn disconnect_webdav(app: AppHandle) -> Result<(), String> {
+    if cloud_in_use(&app.state(), remote::Cloud::WebDav) {
+        return Err("A database syncs with the WebDAV server: stop syncing it first".into());
+    }
+    webdav::disconnect();
+    Ok(())
+}
+
 /// The user gave up on a cloud store: stops waiting for the browser, and
 /// signs out unless the database is already synced with that store.
 #[tauri::command(async)]

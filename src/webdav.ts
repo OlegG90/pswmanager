@@ -17,9 +17,11 @@ export async function connectWebDav(): Promise<CloudFiles | null> {
     const connect = busyButton('Connect', 'Connect to the folder (Enter)',
       async () => answer(await api.connectWebdav(address.value, user.value, password.value)), error.show, 'primary')
     enterPresses(connect, address, user, password)
+    const disconnect = busyButton('Disconnect', 'Forget the server and its login',
+      async () => (await api.disconnectWebdav(), answer(null)), error.show)
     return {
       body: [...body, error.line],
-      buttons: [connect],
+      buttons: kept ? [connect, disconnect] : [connect],
       focus: kept ? password : address,
     }
   }, 'Cancel', 'form')
