@@ -47,10 +47,7 @@ pub fn sign_in_to_cloud(app: AppHandle, cloud: remote::Cloud) -> Result<CloudFil
     // Also from the settings of an unlocked database (Upload, Link); opening
     // one from the store checks the switch itself. A store turned off in
     // Settings › Modules is refused before the browser opens (#412).
-    modules::check_cloud(&app.state::<Store>(), cloud)?;
-    if sync::is_running(&app) {
-        return Err("A sync is running; try again in a moment".into());
-    }
+    may_sign_in(&app, cloud)?;
     if let Some(provider) = cloud.provider() {
         provider.sign_in(|url| app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string()))?;
     }
@@ -59,16 +56,24 @@ pub fn sign_in_to_cloud(app: AppHandle, cloud: remote::Cloud) -> Result<CloudFil
     Ok(CloudFiles { files, upload })
 }
 
+/// A store turned off in Settings › Modules (#412), or a sync running, keeps
+/// the account as it is.
+fn may_sign_in(app: &AppHandle, cloud: remote::Cloud) -> Result<(), String> {
+    modules::check_cloud(&app.state::<Store>(), cloud)?;
+    if sync::is_running(app) {
+        return Err("A sync is running; try again in a moment".into());
+    }
+    Ok(())
+}
+
 /// Connects to the folder on a WebDAV server with its address and a login
 /// (kept once the server lists the folder with it), then lists the databases
 /// there as [sign_in_to_cloud] does.
 #[tauri::command(async)]
 pub fn connect_webdav(app: AppHandle, address: String, user: String, password: String) -> Result<CloudFiles, String> {
     let password = zeroize::Zeroizing::new(password);
-    modules::check_cloud(&app.state::<Store>(), remote::Cloud::WebDav)?;
-    if sync::is_running(&app) {
-        return Err("A sync is running; try again in a moment".into());
-    }
+    // Before the login is kept, not only before the files are listed.
+    may_sign_in(&app, remote::Cloud::WebDav)?;
     webdav::connect(&address, &user, &password).map_err(|e| e.message())?;
     sign_in_to_cloud(app, remote::Cloud::WebDav)
 }

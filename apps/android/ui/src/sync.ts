@@ -1,5 +1,6 @@
 import { listen } from '@tauri-apps/api/event'
 import { busyButton, button, el, enterPresses, errorLine } from '../../../../src/dom'
+import { webdavFields } from '../../../../src/webdav-form'
 import { api, type Cloud, type CloudFile, type SignedIn, type Synced } from './api'
 import { listScreen } from './list'
 import { app, backBar, iconButton, screens, sheet, show, snack } from './page'
@@ -34,12 +35,7 @@ function connectWebDav(): Promise<void> {
   return new Promise((done, fail) => {
     let connected = false
     sheet((close) => {
-      const field = (label: string, input: HTMLInputElement) => el('label', { className: 'field' }, el('span', {}, label), input)
-      const address = el('input', { type: 'url', placeholder: 'https://nas.local:5006/PswManager', spellcheck: false, autocapitalize: 'off' })
-      const user = el('input', { autocomplete: 'username', spellcheck: false, autocapitalize: 'off' })
-      const password = el('input', { type: 'password', autocomplete: 'current-password' })
-      const plain = el('p', { className: 'muted', hidden: true }, 'Over http:// the password is sent in the clear: use it only on your home network or Tailscale.')
-      address.addEventListener('input', () => (plain.hidden = !address.value.trim().toLowerCase().startsWith('http://')))
+      const { address, user, password, body } = webdavFields()
       const error = errorLine()
       const connect = busyButton('Connect', 'Connect to the folder', async () => {
         await api.connectWebdav(address.value, user.value, password.value)
@@ -49,7 +45,7 @@ function connectWebDav(): Promise<void> {
       }, error.show, 'primary')
       enterPresses(connect, address, user, password)
       return [el('b', {}, 'WebDAV'), el('p', { className: 'muted' }, 'The folder on your WebDAV server (a NAS, say) that holds the databases.'),
-        field('Address', address), field('User name', user), field('Password', password), plain, error.line, connect,
+        ...body, error.line, connect,
         button('Cancel', 'Cancel', close, 'link')]
     }, () => connected || fail('Not connected to the WebDAV server'))
   })

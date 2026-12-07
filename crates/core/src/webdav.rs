@@ -37,7 +37,7 @@ pub struct Connection {
 
 /// SyncKit's store on the folder `login` names.
 fn open(login: &Login) -> Result<synckit::WebDav, RemoteError> {
-    let config = WebDavConfig { address: login.address.trim().to_string(), user: login.user.trim().to_string(), password: Secret::new(login.password.clone()) };
+    let config = WebDavConfig { address: login.address.clone(), user: login.user.clone(), password: Secret::new(login.password.clone()) };
     synckit::WebDav::new(&config).map_err(RemoteError::Failed)
 }
 
