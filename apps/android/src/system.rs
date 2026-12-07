@@ -1,6 +1,7 @@
 //! What Android tells the page (`SystemPlugin.kt`): Back, and the screen
 //! turning off; and what the app asks of Android: the background upload,
-//! whether its screens may be captured, and the phone's autofill service.
+//! whether its screens may be captured, the phone's autofill service, and
+//! reaching the home network.
 
 use serde::{Deserialize, Serialize};
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
@@ -23,6 +24,11 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 pub struct AutofillStatus {
     pub supported: bool,
     pub enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct Granted {
+    granted: bool,
 }
 
 #[derive(Serialize)]
@@ -50,6 +56,14 @@ impl<R: Runtime> System<R> {
     /// Opens Android's choice of autofill service, with PswManager offered.
     pub fn choose_autofill(&self) -> Result<(), String> {
         self.run("chooseAutofill", ())
+    }
+
+    /// Whether the app may reach the home network, asking the user the first
+    /// time (Android 17 blocks it until then). Waits for the answer: not on
+    /// the main thread.
+    pub fn local_network(&self) -> Result<bool, String> {
+        let answer: Granted = self.0.run_mobile_plugin("localNetwork", ()).map_err(|e| e.to_string())?;
+        Ok(answer.granted)
     }
 
     /// Asks WorkManager to upload what the state file `state` says is waiting,

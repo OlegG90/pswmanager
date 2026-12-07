@@ -105,6 +105,8 @@ pub fn setup(builder: Builder<Wry>) -> Builder<Wry> {
             cloud::sign_in,
             cloud::cloud_files,
             cloud::connect_webdav,
+            cloud::disconnect_webdav,
+            cloud::webdav_connection,
             cloud::open_cloud_file,
             cloud::sync_with_cloud,
             crate::create::create_database,

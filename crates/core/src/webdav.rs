@@ -47,11 +47,18 @@ fn kept() -> Option<Login> {
     serde_json::from_str(&text).ok()
 }
 
-/// A store error as the sync shows it. A login the server turns down asks to
-/// connect again, where the clouds ask to sign in again: SyncKit's own text
-/// only names the request that failed.
+/// A store error as the sync shows it. SyncKit takes 401 and 403 alike as a
+/// login turned down; only 401 is one, and asks to connect again, where the
+/// clouds ask to sign in again. A 403 is a login that may read the folder
+/// but not write there (a read-only share, say): connecting again won't help.
+// SYNCKIT-CANDIDATE: a store error that tells a login turned down (401) from one
+// that may not do this (403).
 fn failed(e: synckit::StoreError) -> RemoteError {
+    let forbidden = e.message.contains("(403)");
     match remote_error(e) {
+        RemoteError::SignIn(_) if forbidden => {
+            RemoteError::Failed("The WebDAV server does not let this login write to the folder (403): check its permissions on the server".into())
+        }
         RemoteError::SignIn(_) => RemoteError::SignIn("The WebDAV server turned the login down: connect to it again".into()),
         other => other,
     }
@@ -89,6 +96,27 @@ pub fn list_databases() -> Result<Vec<String>, RemoteError> {
     let mut names: Vec<String> = store()?.list("").map_err(failed)?.into_iter().map(|e| e.name).filter(|n| n.to_lowercase().ends_with(".kdbx")).collect();
     names.sort_by_key(|n| n.to_lowercase());
     Ok(names)
+}
+
+/// Whether `address` names a host on the home network, which Android 17 lets
+/// the app reach only once the user allows it: a private or link-local
+/// address, or a name without a domain, or under `.local`, `.lan`,
+/// `.home.arpa` or `.internal`. A Tailscale address goes through its VPN.
+/// Android asks the user before the app reaches such a host.
+pub fn on_home_network(address: &str) -> bool {
+    let rest = address.trim().split_once("://").map_or(address.trim(), |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => authority.rsplit_once(':').map_or(authority, |(host, _)| host),
+    }
+    .trim_end_matches('.')
+    .to_ascii_lowercase();
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_private() || ip.is_link_local(),
+        Ok(std::net::IpAddr::V6(ip)) => (ip.segments()[0] & 0xfe00) == 0xfc00 || (ip.segments()[0] & 0xffc0) == 0xfe80,
+        Err(_) => !host.contains('.') || [".local", ".lan", ".home.arpa", ".internal"].iter().any(|d| host.ends_with(d)),
+    }
 }
 
 /// A database file in the folder, by its name there.
@@ -148,5 +176,24 @@ mod tests {
     #[test]
     fn without_a_login_the_store_asks_to_connect() {
         assert!(matches!(WebDavFile { name: "base.kdbx".into() }.revision(), Err(RemoteError::SignIn(_))));
+    }
+
+    #[test]
+    fn a_login_that_may_not_write_is_told_from_one_turned_down() {
+        use synckit::{Kind, StoreError};
+        let forbidden = failed(StoreError::new(Kind::SignIn, "WebDAV upload failed (403): Forbidden"));
+        assert!(matches!(&forbidden, RemoteError::Failed(m) if m.contains("403")), "{forbidden:?}");
+        let refused = failed(StoreError::new(Kind::SignIn, "WebDAV upload failed (401): Unauthorized"));
+        assert!(matches!(refused, RemoteError::SignIn(_)), "{refused:?}");
+    }
+
+    #[test]
+    fn a_home_server_is_told_from_one_on_the_internet() {
+        for home in ["http://192.168.1.20:5000/PswManager", "https://nas:5006", "http://nas.local/dav", "http://10.0.0.2", "http://[fe80::1]:8080/"] {
+            assert!(on_home_network(home), "{home}");
+        }
+        for away in ["https://dav.example.com/PswManager", "http://100.101.102.103/dav", "https://nas.tail1234.ts.net/", "https://203.0.113.5"] {
+            assert!(!on_home_network(away), "{away}");
+        }
     }
 }

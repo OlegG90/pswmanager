@@ -1004,7 +1004,9 @@ working copy has changed since that sync.
   where `http://` is allowed and the form says the password then travels in the clear. A server with a
   self-signed certificate is refused (a real one: `tailscale cert`, Let's Encrypt). A password that
   changed on the server makes the sync ask to connect again: *Settings → Sync → Connect…* on Windows, the
-  sync sheet's *Sign in* on the phone.
+  sync sheet's *Sign in* on the phone. The form starts from the address and user name kept, so another
+  folder or login replaces them; its *Disconnect* forgets them, refused while a database syncs with the
+  server.
 
 **Setting up sync for a database** (*Settings → Sync*, for the open database; opening a database from a
 store sets it up too):

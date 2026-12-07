@@ -28,14 +28,16 @@ const CLOUDS = Object.keys(STORES) as Cloud[]
  *  is off before any sign-in starts. */
 export const clouds = (): Cloud[] => CLOUDS.filter((cloud) => !app.settings?.disabledModules.includes(`stores:${cloud}`))
 
-/** Asks for the WebDAV folder's address and login, and connects: the server
- *  must list the folder with them before they are kept. Fails when the user
- *  gives up. */
-function connectWebDav(): Promise<void> {
+/** Asks for the WebDAV folder's address and login, starting from the ones
+ *  kept, and connects: the server must list the folder with them before they
+ *  are kept. Fails when the user gives up or disconnects. */
+async function connectWebDav(): Promise<void> {
+  const kept = await api.webdavConnection()
   return new Promise((done, fail) => {
     let connected = false
+    let why = 'Not connected to the WebDAV server'
     sheet((close) => {
-      const { address, user, password, body } = webdavFields()
+      const { address, user, password, body } = webdavFields(kept)
       const error = errorLine()
       const connect = busyButton('Connect', 'Connect to the folder', async () => {
         await api.connectWebdav(address.value, user.value, password.value)
@@ -44,10 +46,15 @@ function connectWebDav(): Promise<void> {
         done()
       }, error.show, 'primary')
       enterPresses(connect, address, user, password)
+      const disconnect = busyButton('Disconnect', 'Forget the server and its login', async () => {
+        await api.disconnectWebdav()
+        why = 'Disconnected from the WebDAV server'
+        close()
+      }, error.show, 'link')
       return [el('b', {}, 'WebDAV'), el('p', { className: 'muted' }, 'The folder on your WebDAV server (a NAS, say) that holds the databases.'),
-        ...body, error.line, connect,
+        ...body, error.line, connect, ...(kept ? [disconnect] : []),
         button('Cancel', 'Cancel', close, 'link')]
-    }, () => connected || fail('Not connected to the WebDAV server'))
+    }, () => connected || fail(why))
   })
 }
 

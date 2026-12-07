@@ -6,14 +6,18 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.view.autofill.AutofillManager
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import app.tauri.PermissionState
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
@@ -38,10 +42,10 @@ class UploadArgs {
  * - The screen turning off: `window.pswmScreenOff()`, which locks.
  *
  * And what the app asks of Android: the background upload ([UploadWorker]),
- * whether its screens may be captured ([Screenshots]), and the phone's
- * autofill service ([PswmAutofillService]).
+ * whether its screens may be captured ([Screenshots]), the phone's
+ * autofill service ([PswmAutofillService]), and reaching the home network.
  */
-@TauriPlugin
+@TauriPlugin(permissions = [Permission(strings = [LOCAL_NETWORK], alias = "localNetwork")])
 class SystemPlugin(private val activity: Activity) : Plugin(activity) {
   override fun load(webView: WebView) {
     val app = activity as AppCompatActivity
@@ -91,6 +95,25 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
     JSObject()
   }
 
+  /**
+   * Whether the app may reach the home network (a WebDAV server on a NAS),
+   * asking the user the first time. Android 17 blocks it for apps that target
+   * it until then; before 17 the app always may.
+   */
+  @Command
+  fun localNetwork(invoke: Invoke) {
+    if (Build.VERSION.SDK_INT < 37 || getPermissionState("localNetwork") == PermissionState.GRANTED) {
+      invoke.resolve(JSObject().put("granted", true))
+    } else {
+      requestPermissionForAlias("localNetwork", invoke, "localNetworkAnswered")
+    }
+  }
+
+  @PermissionCallback
+  fun localNetworkAnswered(invoke: Invoke) {
+    invoke.resolve(JSObject().put("granted", getPermissionState("localNetwork") == PermissionState.GRANTED))
+  }
+
   /** Changes are waiting: they go up in the background if the app cannot send them first. */
   @Command
   fun scheduleUpload(invoke: Invoke) = answer(invoke) {
@@ -99,3 +122,6 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
     JSObject()
   }
 }
+
+/** Android 17's permission for the home network, by name (newer than some SDKs' constants). */
+private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"

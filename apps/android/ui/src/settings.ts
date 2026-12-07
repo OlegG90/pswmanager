@@ -10,7 +10,7 @@ import { svgIcon } from './icons'
 import { app, applySettings, confirmSheet, backBar, iconButton, overlay, screen, screens, sheet, show, snack } from './page'
 import { keyFileChooser } from './phone-files'
 import { slide, type Sliding, swipes } from './slides'
-import { clouds, filesIn, STORES } from './sync'
+import { clouds, filesIn, signIn, STORES } from './sync'
 
 // The settings screen and its tabs, with the screens they open (the key, the
 // encryption).
@@ -116,6 +116,11 @@ function syncWithStore(): Node[] {
       el('p', { className: 'muted' }, `A file in ${folder} is merged with this database: changes on both sides are kept.`),
       ...files.map((file) => button(file.name, `Merge with ${file.name}`, () => (close(), void link(cloud, file)), 'item')),
       button('Upload as a new file', `Put this database into ${name}`, () => (close(), void link(cloud, null)), 'item'),
+      // The server's address and login are asked once; here they change.
+      ...(cloud === 'webdav'
+        ? [button('Another folder or login…', 'Change the WebDAV server, its folder or the login', () =>
+            (close(), void signIn(cloud).then(() => choose(cloud), (e) => snack(String(e)))), 'item')]
+        : []),
     ])
   }
   return [el('h2', {}, 'Store'), ...clouds().map((cloud) => button(`Sync with ${STORES[cloud].name}…`, `Sync this database with ${STORES[cloud].name}`, () => void choose(cloud), 'wide'))]

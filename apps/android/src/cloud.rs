@@ -90,9 +90,31 @@ pub async fn connect_webdav(app: AppHandle, address: String, user: String, passw
     let password = zeroize::Zeroizing::new(password);
     off_main(move || {
         modules::check_cloud(&app.state::<Store>(), Cloud::WebDav)?;
+        // Without the permission Android drops the connection, which reads as
+        // a server that does not answer.
+        if webdav::on_home_network(&address) && !app.state::<crate::system::System<tauri::Wry>>().local_network()? {
+            return Err("PswManager may not reach your home network: allow Nearby devices for it in Android's settings".into());
+        }
         webdav::connect(&address, &user, &password).map_err(|e| e.message())
     })
     .await
+}
+
+/// The WebDAV server the app is connected to, for the connect form.
+#[tauri::command]
+pub fn webdav_connection() -> Option<webdav::Connection> {
+    webdav::connection()
+}
+
+/// Forgets the WebDAV login; refused while the database syncs with the server,
+/// which would then ask to connect at every sync.
+#[tauri::command]
+pub fn disconnect_webdav(app: AppHandle) -> Result<(), String> {
+    if app.state::<Store>().read(|s| s.remote().and_then(|r| r.location.cloud())) == Some(Cloud::WebDav) {
+        return Err("This database syncs with the WebDAV server: stop syncing first".into());
+    }
+    webdav::disconnect();
+    Ok(())
 }
 
 /// The databases in the app's folder in `cloud`.

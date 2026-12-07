@@ -240,6 +240,7 @@ pub fn run() {
             syncing::cancel_cloud,
             syncing::connect_webdav,
             syncing::webdav_connection,
+            syncing::disconnect_webdav,
             syncing::stop_sync,
             syncing::sync_now,
             syncing::sync_status,

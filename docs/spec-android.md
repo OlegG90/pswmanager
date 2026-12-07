@@ -546,7 +546,11 @@ background.
   address, the user name and the password instead of the browser, and they are kept, encrypted the same
   way, once the server has listed the folder with them. From then on it is one more store, with a working
   copy and a visible copy like a cloud's; the sync sheet's *Sign in* asks for them again when the server
-  turns the password down.
+  turns the password down. The store's sheet in *Settings → Sync* has *Another folder or login…*, which
+  opens the sheet again with the address and user name kept, and *Disconnect* there. A server on the home network (a private address, or a name without a domain or
+  under `.local`, `.lan`, `.home.arpa`) needs Android 17's *local network* permission (in *Nearby
+  devices*), asked when it is connected to: without it Android drops the connection, which looks like a
+  server that does not answer. A Tailscale address goes through its VPN and needs none.
 
 ## State
 
