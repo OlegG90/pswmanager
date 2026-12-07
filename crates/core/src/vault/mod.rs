@@ -828,10 +828,31 @@ pub mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
     }
 
+    /// `unordered.kdbx` has entry fields after the history, as older sic2kdbx versions wrote them.
+    /// keepass 0.18.6 decrypts protected values in document order (sseemayer/keepass-rs#407), so
+    /// every field, current and in history, reads as in `sic2kdbx.kdbx`, the same export in
+    /// KeePass's order. The two files were made separately, so only fields are compared, not UUIDs
+    /// or times.
     #[test]
-    fn refuses_a_file_it_cannot_read_safely() {
-        let refused = Vault::open(&fixture_path("unordered.kdbx"), Some("test"), None);
-        assert_eq!(refused.err().unwrap().to_string(), crate::dbfile::UNORDERED);
+    fn reads_a_file_with_its_elements_out_of_order() {
+        // Each entry's fields (value and whether it is protected) and those of its history, by title.
+        let entries_of = |fixture: &str| {
+            let vault = Vault::open(&fixture_path(fixture), Some("test"), None).unwrap();
+            let mut entries: Vec<_> = vault
+                .db
+                .iter_all_entries()
+                .map(|e| {
+                    let history: Vec<_> = e.history.iter().flat_map(|h| h.get_entries()).map(|old| old.fields.clone()).collect();
+                    (e.get_title().unwrap_or_default().to_string(), e.fields.clone(), history)
+                })
+                .collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            entries
+        };
+        let unordered = entries_of("unordered.kdbx");
+        // Mail, Router, Car template, Say "hi" and Gone in the recycle bin.
+        assert_eq!(unordered.len(), 5);
+        assert_eq!(unordered, entries_of("sic2kdbx.kdbx"));
     }
 
     /// A fixture copied to a temporary folder, opened with its password.

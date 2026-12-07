@@ -16,8 +16,7 @@ The script asks for the master password twice. Options: `--keyfile`, `--no-passw
 empty fields out, except in templates), `--force`.
 
 Elements are written in the order KeePass uses. Databases converted before that change store some
-fields out of order; PswManager refuses them rather than risk misreading protected values. Convert again,
-or open and save once in KeePassXC.
+fields out of order; PswManager opens them as well.
 
 `;` and `,` in label names become spaces in tags (KeePass separates tags with them); the group name keeps
 the original. Damaged attachments are skipped with a warning.
