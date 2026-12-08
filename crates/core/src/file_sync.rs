@@ -5,7 +5,7 @@
 //! decision until the clouds move onto SyncKit too.
 
 use crate::dbfile::{hash_hex, sibling, KeyChange, OpenError, Snapshot, REMOTE_BAK};
-use crate::remote::{revision_text, FileStore, Location, Remote};
+use crate::remote::{revision_of, revision_text, FileStore, Location, Remote};
 use crate::session::Session;
 use crate::store::{self, Store};
 use crate::sync::{cannot_open, synced, Outcome, SyncError, ATTEMPTS};
@@ -86,6 +86,8 @@ enum Hold {
 /// The remote files a pass held back, by dataset, with the store's strong tag
 /// at the time: a sync looks at the tag first only for these, and does not
 /// read a file again while it waits for the same thing.
+// SYNCKIT-CANDIDATE: a file `verify` defers (its data locked, or a key it
+// lacks) not read again while the store names it by the same strong tag.
 fn held() -> &'static Mutex<HashMap<String, (Hold, Revision)>> {
     static HELD: OnceLock<Mutex<HashMap<String, (Hold, Revision)>>> = OnceLock::new();
     HELD.get_or_init(Mutex::default)
@@ -177,13 +179,13 @@ fn keep_hold(dataset: &str, hold: Option<Hold>, file: &FileStore, before: Option
         held.remove(dataset);
         return;
     };
-    if before == Some(&now) {
-        if let Ok(Some(since)) = session.read(|v| v.snapshot()) {
-            match hold {
-                Hold::OtherKey => since.note_unopened(&revision_text(now.clone())),
-                Hold::TooCostly => since.note_refused(&revision_text(now.clone())),
-                Hold::Unlock => {}
-            }
+    let since = session.read(|v| v.snapshot()).ok().flatten().filter(|_| before == Some(&now));
+    if let Some(since) = since {
+        let text = revision_text(now.clone());
+        match hold {
+            Hold::OtherKey => since.note_unopened(&text),
+            Hold::TooCostly => since.note_refused(&text),
+            Hold::Unlock => {}
         }
     }
     held.insert(dataset.to_string(), (hold, now));
@@ -200,7 +202,7 @@ fn link_choice(unlinked: &Synced, working: &Path, state: &store::Remote, remote:
     let local = fs::read(working).ok().map(|bytes| hash_hex(&bytes));
     // The remote file is still the one the app last saw (or the person chose
     // over): a weak tag can name two versions, so it never says so.
-    let unchanged_there = || state.revision.as_ref().is_some_and(|seen| !seen.starts_with("W/") && remote.revision().ok().flatten().as_ref() == Some(seen));
+    let unchanged_there = || state.revision.as_ref().is_some_and(|seen| !matches!(revision_of(seen), Revision::Weak(_)) && remote.revision().ok().flatten().as_ref() == Some(seen));
     match &state.synced {
         // Nothing changed here since: the remote file is taken.
         Some(synced) if local.as_ref() == Some(synced) => Link::UseRemote,
@@ -274,6 +276,11 @@ impl<'a> Hooks<'a> {
         message
     }
 
+    /// Notes that the working copy at `mark` is in step with the remote file.
+    fn in_step(&self, mark: &str) {
+        *self.in_step.borrow_mut() = Some(mark.to_string());
+    }
+
     fn bytes(&self) -> Result<Vec<u8>, String> {
         fs::read(self.working).map_err(|e| self.fail(SyncError::Failed(format!("Cannot read the working copy: {e}"))))
     }
@@ -312,14 +319,14 @@ impl FileHooks for Hooks<'_> {
     fn read_local(&self) -> Result<Local, String> {
         let bytes = self.bytes()?;
         let mark = hash_hex(&bytes);
-        *self.in_step.borrow_mut() = Some(mark.clone());
+        self.in_step(&mark);
         Ok(Local { bytes, mark })
     }
 
     fn local_changed_since(&self, mark: &str) -> bool {
         let changed = self.bytes().map_or(true, |bytes| hash_hex(&bytes) != mark);
         if !changed {
-            *self.in_step.borrow_mut() = Some(mark.to_string());
+            self.in_step(mark);
         }
         changed
     }
@@ -335,16 +342,14 @@ impl FileHooks for Hooks<'_> {
                 *self.read.borrow_mut() = Some(Read { hash: hash_hex(remote), since, theirs, key_change });
                 Verdict::Accept
             }
-            Err(OpenError::OtherKey(_)) => {
-                self.hold.set(Some(Hold::OtherKey));
-                self.fail(SyncError::OtherKey);
-                Verdict::Defer
-            }
             Err(refused) => {
-                if refused == OpenError::TooCostly {
-                    self.hold.set(Some(Hold::TooCostly));
-                }
-                self.fail(cannot_open(refused));
+                let (hold, problem) = match refused {
+                    OpenError::OtherKey(_) => (Some(Hold::OtherKey), SyncError::OtherKey),
+                    OpenError::TooCostly => (Some(Hold::TooCostly), cannot_open(refused)),
+                    _ => (None, cannot_open(refused)),
+                };
+                self.hold.set(hold);
+                self.fail(problem);
                 Verdict::Defer
             }
         }
@@ -354,10 +359,7 @@ impl FileHooks for Hooks<'_> {
     fn merge(&self, _local: &[u8], remote: &[u8]) -> Merge {
         let Some(read) = self.read_of(remote) else { return Merge::Defer };
         match self.take(read, remote, true) {
-            Ok(true) => match self.bytes() {
-                Ok(merged) => Merge::Done(merged, serde_json::Value::Null),
-                Err(_) => Merge::Defer,
-            },
+            Ok(true) => self.bytes().map_or(Merge::Defer, |merged| Merge::Done(merged, serde_json::Value::Null)),
             Ok(false) | Err(_) => Merge::Defer,
         }
     }
@@ -370,7 +372,7 @@ impl FileHooks for Hooks<'_> {
     fn replace_local(&self, bytes: &[u8], mark: &str) -> Result<Option<String>, String> {
         let now = hash_hex(&self.bytes()?);
         if now == hash_hex(bytes) {
-            *self.in_step.borrow_mut() = Some(now.clone());
+            self.in_step(&now);
             return Ok(Some(now));
         }
         if now != mark {
@@ -381,10 +383,12 @@ impl FileHooks for Hooks<'_> {
             return Ok(None);
         }
         let saved = hash_hex(&self.bytes()?);
+        // SYNCKIT-CANDIDATE: `replace_local` saying the version it saved
+        // differs from the remote file, so the pass sends it up.
         if matches!(*self.taken.borrow(), Some(Outcome::Merged(_))) {
             return Ok(Some(format!("rewritten {saved}")));
         }
-        *self.in_step.borrow_mut() = Some(saved.clone());
+        self.in_step(&saved);
         Ok(Some(saved))
     }
 }

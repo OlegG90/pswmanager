@@ -818,15 +818,17 @@ mod tests {
 
     /// The folder as a store that names each version by a strong tag, as a
     /// WebDAV server does, counting the reads of the file.
-    struct Tagged(synckit::Folder, std::sync::Arc<Mutex<usize>>);
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Tagged(synckit::Folder, std::sync::Arc<AtomicUsize>);
 
     impl Tagged {
         fn tag(bytes: &[u8]) -> synckit::Revision {
             synckit::Revision::Strong(format!("\"{}\"", hash_hex(bytes)))
         }
 
-        fn file(setup: &Setup) -> (crate::remote::FileStore, std::sync::Arc<Mutex<usize>>) {
-            let reads = std::sync::Arc::new(Mutex::new(0));
+        fn file(setup: &Setup) -> (crate::remote::FileStore, std::sync::Arc<AtomicUsize>) {
+            let reads = std::sync::Arc::new(AtomicUsize::new(0));
             let folder = synckit::Folder::new(setup.remote.path.parent().unwrap()).unwrap();
             let store = Box::new(Tagged(folder, reads.clone()));
             (crate::remote::FileStore { store, path: "base.kdbx".into(), error: crate::remote::remote_error }, reads)
@@ -847,7 +849,7 @@ mod tests {
             self.0.list(dir)
         }
         fn get(&self, path: &str) -> Result<(Vec<u8>, synckit::Revision), synckit::StoreError> {
-            *self.1.lock().unwrap() += 1;
+            self.1.fetch_add(1, Ordering::SeqCst);
             let (bytes, _) = self.0.get(path)?;
             let tag = Tagged::tag(&bytes);
             Ok((bytes, tag))
@@ -876,7 +878,7 @@ mod tests {
         let s = setup();
         let (file, reads) = Tagged::file(&s);
         let sync = || crate::file_sync::sync(&file, &s.remote, &s.store, &s.session);
-        let reads = || *reads.lock().unwrap();
+        let reads = || reads.load(Ordering::SeqCst);
         assert_eq!(sync(), Ok(Outcome::UpToDate));
         assert_eq!(sync(), Ok(Outcome::UpToDate));
         let linked = reads();
