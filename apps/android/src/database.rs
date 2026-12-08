@@ -161,6 +161,8 @@ pub async fn enter_other_key(app: AppHandle, password: String, key_file: NewKeyF
         let given = key(&password, content.as_ref())?;
         let session = app.state::<Session>();
         session.with_mut(|v| v.remember_key(given.clone()))?;
+        // A remote file the sync refused is read again, with this key too.
+        pswm_core::sync::check_again(&store);
         if let Err(e) = crate::syncing::sync_first(&app) {
             // A key that opened nothing is not kept.
             session.with_mut(|v| v.forget_key(&given))?;

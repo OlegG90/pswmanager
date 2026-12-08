@@ -24,6 +24,8 @@ pub(crate) fn manage(app: &AppHandle) {
 
 #[tauri::command]
 pub fn sync_now(app: AppHandle) {
+    // Asked for by the person: a remote file refused before is read again.
+    pswm_core::sync::check_again(&app.state::<Store>());
     start(app);
 }
 

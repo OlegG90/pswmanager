@@ -1032,11 +1032,13 @@ store sets it up too):
   from what it keeps of the last sync in `synckit.json` in the data folder (the remote file's hash and the
   working copy's), and the KeePass merge, the key handling and the `.remote.bak` stay the app's, as its hooks.
   A remote file that changed is read with the unlocked database's keys; while the database is locked it waits
-  for the unlock, and one the store names by the same strong `ETag` is not downloaded again meanwhile, nor one
-  no key here opens (or refused as too costly) until it changes or a key is given. One engine runs per data
-  folder, shared by the window and the background upload, so two syncs of one database never overlap. A
-  database linked before this kept its link: the first sync through SyncKit takes the side that changed since
-  the app's last sync, and merges when both did.
+  for the unlock, and is not downloaded again meanwhile. One no key here opens, or that cannot be opened, is
+  refused: SyncKit keeps why, and does not download it again while the store names it by the same strong
+  `ETag`, until it changes, a key is given or the person asks to sync now. A download the database saves
+  otherwise (on a newer key) goes up in the same sync. One engine runs per data folder, shared by the window
+  and the background upload, so two syncs of one database never overlap. A database linked before this kept
+  its link: the first sync through SyncKit takes the side that changed since the app's last sync, and merges
+  when both did.
 - Only the stores' own APIs (and the WebDAV server the user gave) are contacted.
 
 **Compatibility gate:** a file saved by PswManager must open in KeePassXC and in Keepass2Android, and a

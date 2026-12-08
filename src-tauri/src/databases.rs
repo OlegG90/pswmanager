@@ -300,6 +300,8 @@ pub fn enter_other_key(app: AppHandle, password: String, key_file: Option<String
     let given = vault::key(non_empty(&password), key_file.as_deref())?;
     let session = app.state::<Session>();
     session.with_mut(|v| v.remember_key(given.clone()))?;
+    // A remote file the sync refused is read again, with this key too.
+    pswm_core::sync::check_again(&app.state::<Store>());
     // The file on this PC first (another program may have replaced it), then
     // the remote file. Reading derives keys: done without holding the database.
     let read_again = || -> Result<(), OpenError> {
