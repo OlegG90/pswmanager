@@ -265,6 +265,8 @@ pub fn pick_remote_file(window: Window) -> Result<Option<String>, String> {
 
 #[tauri::command(async)]
 pub fn sync_now(app: AppHandle) {
+    // Asked for by the person: a remote file refused before is read again.
+    pswm_core::sync::check_again(&app.state::<Store>());
     sync::request(&app);
 }
 

@@ -215,6 +215,13 @@ fn working_hash(path: &Path) -> Result<String, SyncError> {
     read_working(path).map(|bytes| hash_hex(&bytes))
 }
 
+/// Makes the next sync read again a remote file it refused (one no key here
+/// opened, one that could not be opened): the person gave a key, or asked to
+/// sync now.
+pub fn check_again(store: &Store) {
+    crate::file_sync::check_again(store);
+}
+
 /// True when the current database's file has changes its remote file lacks.
 pub fn has_pending(store: &Store) -> bool {
     store.read(|s| s.current().is_some_and(is_pending))
@@ -681,6 +688,7 @@ mod tests {
         assert_eq!(s.sync(), Err(SyncError::OtherKey));
 
         s.session.with_mut(|v| v.remember_key(DatabaseKey::new().with_password("phone"))).unwrap();
+        check_again(&s.store);
         assert!(s.sync().is_ok());
         // This device takes the newer key: its file opens with it from now on.
         assert!(s.session.read(|v| v.uses_key(&DatabaseKey::new().with_password("phone"))).unwrap().unwrap());
@@ -720,6 +728,7 @@ mod tests {
         assert_eq!(s.sync(), Ok(Outcome::Uploaded));
         assert_eq!(phone.sync(), Err(SyncError::OtherKey));
         phone.session.with_mut(|v| v.remember_key(DatabaseKey::new().with_password("new"))).unwrap();
+        check_again(&phone.store);
         assert!(phone.sync().is_ok());
         assert!(phone.uses_key("new"));
         assert!(s.sync().is_ok());
@@ -739,6 +748,7 @@ mod tests {
 
         // Given that key, the PC takes it with its change, and both stay in step.
         s.session.with_mut(|v| v.remember_key(key())).unwrap();
+        check_again(&s.store);
         assert!(matches!(s.sync(), Ok(Outcome::Merged(_))));
         assert!(s.uses_key("test"));
         assert_eq!(s.remote_password("Mail"), "from the PC");
@@ -901,8 +911,13 @@ mod tests {
         for _ in 0..3 {
             assert_eq!(sync(), Err(SyncError::OtherKey));
         }
-        assert_eq!(reads(), before + 2, "read again once with its tag known, then not");
+        assert_eq!(reads(), before + 1, "not read again while its tag stays");
+        // Locked, it waits for the unlock: the key can't be asked for then.
+        s.session.set(None);
+        assert_eq!(sync(), Ok(Outcome::WaitingForUnlock));
+        s.session.set(Some(Vault::open(&working, Some("test"), None).unwrap()));
         s.session.with_mut(|v| v.remember_key(phone.clone())).unwrap();
+        check_again(&s.store);
         assert!(sync().is_ok());
         assert!(s.uses_key("phone"));
     }
