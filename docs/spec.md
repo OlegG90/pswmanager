@@ -998,8 +998,9 @@ working copy has changed since that sync.
   The databases are the `.kdbx` files in that folder; **Open from WebDAV**, **Upload** and **Link** work as
   for a cloud. It is reached through [SyncKit](https://github.com/OlegG90/synckit)'s WebDAV store: an
   upload is a `PUT` the server refuses unless the file is still at the `ETag` the last sync saw
-  (`If-None-Match: *` for a new file), and a file's revision is read from the folder's listing, so an
-  unchanged file is not downloaded. `https://` is needed, except to a server on the home network or
+  (`If-None-Match: *` for a new file), and a file's strong `ETag` is read first, so an unchanged file is not
+  downloaded. A login the server turns down (401) asks to connect again; one it lets read but not write
+  (403, a read-only share) says to check its permissions on the server. `https://` is needed, except to a server on the home network or
   Tailscale (a private address, a single-label or `.local` / `.lan` name, `100.64.0.0/10`, `*.ts.net`),
   where `http://` is allowed and the form says the password then travels in the clear. A server with a
   self-signed certificate is refused (a real one: `tailscale cert`, Let's Encrypt). A password that
@@ -1026,6 +1027,15 @@ store sets it up too):
   file is replaced through a temporary file in a `.synckit-tmp` folder beside it (removed again once it is
   empty), and only after its content is checked to be what the last sync left there. A folder that cannot be reached (a share that is offline,
   a drive that is gone) is offline, never empty: it is not made again.
+- **A LAN folder and WebDAV sync through SyncKit's class A** (its spec §6.1): SyncKit makes the decision above
+  from what it keeps of the last sync in `synckit.json` in the data folder (the remote file's hash and the
+  working copy's), and the KeePass merge, the key handling and the `.remote.bak` stay the app's, as its hooks.
+  A remote file that changed is read with the unlocked database's keys; while the database is locked it waits
+  for the unlock, and one the store names by the same strong `ETag` is not downloaded again meanwhile, nor one
+  no key here opens (or refused as too costly) until it changes or a key is given. One engine runs per data
+  folder, shared by the window and the background upload, so two syncs of one database never overlap. A
+  database linked before this kept its link: the first sync through SyncKit takes the side that changed since
+  the app's last sync, and merges when both did.
 - Only the stores' own APIs (and the WebDAV server the user gave) are contacted.
 
 **Compatibility gate:** a file saved by PswManager must open in KeePassXC and in Keepass2Android, and a
