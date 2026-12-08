@@ -36,6 +36,21 @@ pub trait Remote: Send + Sync {
     /// Replaces the file if it is still at `expected` (`None`: there is no
     /// file yet), and returns the new revision; otherwise [RemoteError::Changed].
     fn upload(&self, bytes: &[u8], expected: Option<&str>) -> Result<String, RemoteError>;
+    /// The file as SyncKit's store reaches it, when the sync goes through
+    /// SyncKit's class A ([crate::file_sync]); `None` for a store whose
+    /// decision and merge are still the app's own ([crate::sync]).
+    fn file_store(&self) -> Result<Option<FileStore>, RemoteError> {
+        Ok(None)
+    }
+}
+
+/// A remote file in one of SyncKit's stores.
+pub struct FileStore {
+    pub store: Box<dyn Store>,
+    /// The file's path in the store.
+    pub path: String,
+    /// The store's failure as the app says it.
+    pub error: fn(StoreError) -> RemoteError,
 }
 
 /// Which store a database is synced with, as the state file keeps it.
@@ -452,9 +467,6 @@ impl Folder {
     }
 }
 
-// SYNCKIT-CANDIDATE: class A (SyncKit's spec §6.1). Deciding between the
-// working copy and the remote file, and the KeePass merge, are still the
-// app's ([crate::sync]); SyncKit only reaches the file.
 impl Remote for Folder {
     fn revision(&self) -> Result<Option<String>, RemoteError> {
         let (store, name) = self.store()?;
@@ -481,6 +493,11 @@ impl Remote for Folder {
         let (store, name) = self.store()?;
         let when = expected.map_or(Precondition::IfAbsent, |text| Precondition::IfMatch(revision_of(text)));
         store.put(&name, bytes, when).map(revision_text).map_err(remote_error)
+    }
+
+    fn file_store(&self) -> Result<Option<FileStore>, RemoteError> {
+        let (store, path) = self.store()?;
+        Ok(Some(FileStore { store: Box::new(store), path, error: remote_error }))
     }
 }
 
@@ -511,8 +528,9 @@ pub(crate) fn remote_error(e: StoreError) -> RemoteError {
     match e.kind {
         Kind::Changed => RemoteError::Changed,
         Kind::SignIn | Kind::NotConnected => RemoteError::SignIn(e.message),
-        // A certificate turned down does not pass by trying again.
-        Kind::NotFound | Kind::Data | Kind::Unsupported | Kind::Certificate => RemoteError::Failed(e.message),
+        // A certificate turned down, or a login that may not do this, does
+        // not pass by trying again.
+        Kind::NotFound | Kind::Data | Kind::Unsupported | Kind::Certificate | Kind::Forbidden => RemoteError::Failed(e.message),
         _ => RemoteError::Offline(e.message),
     }
 }

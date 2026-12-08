@@ -20,6 +20,7 @@ pub mod encryption;
 pub mod error;
 pub mod file_export;
 pub mod file_import;
+mod file_sync;
 pub mod gauth;
 pub mod generator;
 pub mod google;
