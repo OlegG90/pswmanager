@@ -7,9 +7,9 @@
 use crate::dbfile::{hash_hex, sibling, KeyChange, OpenError, Snapshot, REMOTE_BAK};
 use crate::remote::{revision_of, FileStore, Location, Remote};
 use crate::session::Session;
-use crate::syncs::OTHER_KEY;
 use crate::store::{self, Store};
 use crate::sync::{cannot_open, synced, Outcome, SyncError, ATTEMPTS};
+use crate::syncs::OTHER_KEY;
 use keepass::Database;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -81,9 +81,12 @@ fn waiting() -> &'static Mutex<HashSet<String>> {
     WAITING.get_or_init(Mutex::default)
 }
 
-/// Has the remote files a pass refused checked again on their next pass: the
-/// person gave a key, or asked to sync now.
+/// Makes the next pass read again a remote file it refused: the person gave
+/// a key, or asked to sync now. Nothing for a database class A does not sync.
 pub(crate) fn check_again(store: &Store) {
+    if !store.read(|s| s.remote().is_some_and(|r| store_id(&r.location).is_some())) {
+        return;
+    }
     if let Ok(engine) = engine(store.dir()) {
         engine.sync_now();
     }
@@ -122,7 +125,12 @@ pub(crate) fn sync(file: &FileStore, remote: &dyn Remote, store: &Store, session
         if let Some(problem) = hooks.problem.take() {
             return Err(problem);
         }
-        let outcome = match pass.map_err(|e| failure(e, file))? {
+        let outcome = match pass.map_err(|e| failure(e, file)) {
+            // Refused before for a key: locked, the key can't be asked for.
+            Err(SyncError::OtherKey) if !session.is_unlocked() => return Ok(Outcome::WaitingForUnlock),
+            other => other?,
+        };
+        let outcome = match outcome {
             Synced::Nothing => Outcome::UpToDate,
             Synced::Uploaded => taken.take().unwrap_or(Outcome::Uploaded),
             // A download the database saved otherwise went up as saved.
@@ -140,7 +148,9 @@ pub(crate) fn sync(file: &FileStore, remote: &dyn Remote, store: &Store, session
 
 /// A pass's failure as the sync says it. A remote file refused before fails
 /// with the reason `verify` gave, which for one no key here opens is
-/// [OTHER_KEY]: the person is asked for the key again.
+/// [OTHER_KEY]: the person is asked for the key again. SyncKit keeps that
+/// reason in `synckit.json`, so rewording [OTHER_KEY] turns a refusal kept
+/// from before into a plain failure until the file changes.
 fn failure(e: StoreError, file: &FileStore) -> SyncError {
     if e.kind == Kind::Data && e.message == OTHER_KEY {
         return SyncError::OtherKey;

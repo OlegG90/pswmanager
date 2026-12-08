@@ -215,9 +215,9 @@ fn working_hash(path: &Path) -> Result<String, SyncError> {
     read_working(path).map(|bytes| hash_hex(&bytes))
 }
 
-/// Has a remote file the sync refused (one no key here opened, one that
-/// could not be opened) read again at the next sync: the person gave a key,
-/// or asked to sync now.
+/// Makes the next sync read again a remote file it refused (one no key here
+/// opened, one that could not be opened): the person gave a key, or asked to
+/// sync now.
 pub fn check_again(store: &Store) {
     crate::file_sync::check_again(store);
 }
@@ -912,6 +912,10 @@ mod tests {
             assert_eq!(sync(), Err(SyncError::OtherKey));
         }
         assert_eq!(reads(), before + 1, "not read again while its tag stays");
+        // Locked, it waits for the unlock: the key can't be asked for then.
+        s.session.set(None);
+        assert_eq!(sync(), Ok(Outcome::WaitingForUnlock));
+        s.session.set(Some(Vault::open(&working, Some("test"), None).unwrap()));
         s.session.with_mut(|v| v.remember_key(phone.clone())).unwrap();
         check_again(&s.store);
         assert!(sync().is_ok());
