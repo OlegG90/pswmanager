@@ -83,13 +83,18 @@ enum Hold {
     TooCostly,
 }
 
-/// The remote files a pass held back, by dataset, with the store's strong tag
-/// at the time: a sync looks at the tag first only for these, and does not
-/// read a file again while it waits for the same thing.
-// SYNCKIT-CANDIDATE: a file `verify` defers (its data locked, or a key it
-// lacks) not read again while the store names it by the same strong tag.
-fn held() -> &'static Mutex<HashMap<String, (Hold, Revision)>> {
-    static HELD: OnceLock<Mutex<HashMap<String, (Hold, Revision)>>> = OnceLock::new();
+/// Why each dataset's remote file is held back, and its strong tag then.
+type Held = HashMap<String, (Hold, Option<Revision>)>;
+
+/// The remote files a pass held back, by dataset. While the database stays
+/// locked, every pass would wait for the unlock again, so none runs. A file no
+/// key opens, or refused, is kept with the store's strong tag at the time: a
+/// sync looks at the tag first, and does not read the file again while the
+/// tag stays.
+// SYNCKIT-CANDIDATE: a refused remote file is read whole on every pass, and
+// later passes lose the refusal's reason (so the app defers instead).
+fn held() -> &'static Mutex<Held> {
+    static HELD: OnceLock<Mutex<Held>> = OnceLock::new();
     HELD.get_or_init(Mutex::default)
 }
 
@@ -101,13 +106,16 @@ pub(crate) fn sync(file: &FileStore, remote: &dyn Remote, store: &Store, session
     let engine = engine(store.dir())?;
     let dataset = dataset(&working, &state.location);
     let before = held().lock().unwrap().get(&dataset).map(|(hold, _)| *hold);
-    // A file held back before is looked at first; any other is left to SyncKit,
-    // which looks at it itself.
+    if before == Some(Hold::Unlock) && !session.is_unlocked() {
+        return Ok(Outcome::WaitingForUnlock);
+    }
+    // A file held back for a key is looked at first; any other is left to
+    // SyncKit, which looks at it itself.
     let tag = match before {
-        Some(_) => strong_tag(file)?,
-        None => None,
+        Some(Hold::OtherKey | Hold::TooCostly) => strong_tag(file)?,
+        _ => None,
     };
-    if let Some(known) = known(&dataset, tag.as_ref(), session) {
+    if let Some(known) = known(tag.as_ref(), session) {
         return known;
     }
     let mut taken = None;
@@ -152,15 +160,11 @@ fn strong_tag(file: &FileStore) -> Result<Option<Revision>, SyncError> {
 }
 
 /// What a sync gives without reading the remote file, when its tag says it
-/// is one held back before: still locked, it waits for the unlock; unlocked,
-/// one no key here opens ([Snapshot::known_unopened]), or refused
-/// ([Snapshot::known_refused]), waits for a key or a change.
-fn known(dataset: &str, tag: Option<&Revision>, session: &Session) -> Option<Result<Outcome, SyncError>> {
+/// is one no key here opens ([Snapshot::known_unopened]), or refused
+/// ([Snapshot::known_refused]): it waits for a key or a change.
+fn known(tag: Option<&Revision>, session: &Session) -> Option<Result<Outcome, SyncError>> {
     let tag = tag?;
-    let Ok(Some(since)) = session.read(|v| v.snapshot()) else {
-        let waits = held().lock().unwrap().get(dataset) == Some(&(Hold::Unlock, tag.clone()));
-        return waits.then_some(Ok(Outcome::WaitingForUnlock));
-    };
+    let since = session.read(|v| v.snapshot()).ok().flatten()?;
     let text = revision_text(tag.clone());
     if since.known_unopened(&text) {
         return Some(Err(SyncError::OtherKey));
@@ -168,27 +172,29 @@ fn known(dataset: &str, tag: Option<&Revision>, session: &Session) -> Option<Res
     since.known_refused(&text).then(|| Err(cannot_open(crate::encryption::TOO_COSTLY)))
 }
 
-/// Keeps why the pass held the remote file back, at the store's tag now, or
-/// forgets it. A file no key opens, or refused, is noted with the database's
-/// keys when the tag is still the one the sync started from: then it is the
-/// file the pass read.
+/// Keeps why the pass held the remote file back, or forgets it. A file no key
+/// opens, or refused, is kept at the store's tag now, and noted with the
+/// database's keys when the tag is still the one the sync started from: then
+/// it is the file the pass read.
 fn keep_hold(dataset: &str, hold: Option<Hold>, file: &FileStore, before: Option<&Revision>, session: &Session) {
-    let now = hold.and_then(|_| strong_tag(file).ok().flatten());
-    let mut held = held().lock().unwrap();
-    let (Some(hold), Some(now)) = (hold, now) else {
-        held.remove(dataset);
-        return;
+    let now = match hold {
+        Some(Hold::OtherKey | Hold::TooCostly) => strong_tag(file).ok().flatten(),
+        _ => None,
     };
-    let since = session.read(|v| v.snapshot()).ok().flatten().filter(|_| before == Some(&now));
-    if let Some(since) = since {
+    let since = session.read(|v| v.snapshot()).ok().flatten().filter(|_| now.is_some() && before == now.as_ref());
+    if let (Some(since), Some(now)) = (since, &now) {
         let text = revision_text(now.clone());
         match hold {
-            Hold::OtherKey => since.note_unopened(&text),
-            Hold::TooCostly => since.note_refused(&text),
-            Hold::Unlock => {}
+            Some(Hold::OtherKey) => since.note_unopened(&text),
+            Some(Hold::TooCostly) => since.note_refused(&text),
+            _ => {}
         }
     }
-    held.insert(dataset.to_string(), (hold, now));
+    let mut held = held().lock().unwrap();
+    match hold {
+        Some(hold) if hold == Hold::Unlock || now.is_some() => held.insert(dataset.to_string(), (hold, now)),
+        _ => held.remove(dataset),
+    };
 }
 
 /// How a database not linked in SyncKit yet links with the remote file, from
