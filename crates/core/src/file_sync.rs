@@ -81,6 +81,16 @@ fn waiting() -> &'static Mutex<HashSet<String>> {
     WAITING.get_or_init(Mutex::default)
 }
 
+/// Keeps, or forgets, that the dataset's remote file waits for the unlock.
+fn set_waiting(dataset: &str, waits: bool) {
+    let mut waiting = waiting().lock().unwrap();
+    if waits {
+        waiting.insert(dataset.to_string());
+    } else {
+        waiting.remove(dataset);
+    }
+}
+
 /// Makes the next pass read again a remote file it refused: the person gave
 /// a key, or asked to sync now. Nothing for a database class A does not sync.
 pub(crate) fn check_again(store: &Store) {
@@ -115,30 +125,21 @@ pub(crate) fn sync(file: &FileStore, remote: &dyn Remote, store: &Store, session
         };
         taken = hooks.taken.take().or(taken);
         let waits = matches!(pass, Ok(Synced::Deferred)) && !session.is_unlocked();
-        let mut waiting = waiting().lock().unwrap();
-        if waits {
-            waiting.insert(dataset.clone());
-        } else {
-            waiting.remove(&dataset);
-        }
-        drop(waiting);
+        set_waiting(&dataset, waits);
         if let Some(problem) = hooks.problem.take() {
             return Err(problem);
         }
         let outcome = match pass.map_err(|e| failure(e, file)) {
-            // Refused before for a key: locked, the key can't be asked for.
-            Err(SyncError::OtherKey) if !session.is_unlocked() => return Ok(Outcome::WaitingForUnlock),
-            other => other?,
-        };
-        let outcome = match outcome {
-            Synced::Nothing => Outcome::UpToDate,
-            Synced::Uploaded => taken.take().unwrap_or(Outcome::Uploaded),
+            Ok(Synced::Nothing) => Outcome::UpToDate,
+            Ok(Synced::Uploaded) => taken.take().unwrap_or(Outcome::Uploaded),
             // A download the database saved otherwise went up as saved.
-            Synced::Downloaded | Synced::Merged(_) => taken.take().unwrap_or(Outcome::Downloaded(Vec::new())),
-            Synced::Deferred if !session.is_unlocked() => return Ok(Outcome::WaitingForUnlock),
+            Ok(Synced::Downloaded | Synced::Merged(_)) => taken.take().unwrap_or(Outcome::Downloaded(Vec::new())),
+            // Refused before for a key: locked, the key can't be asked for.
+            Ok(Synced::Deferred) | Err(SyncError::OtherKey) if !session.is_unlocked() => return Ok(Outcome::WaitingForUnlock),
             // The working copy changed under the merge: decided again.
-            Synced::Deferred => continue,
-            Synced::Differs | Synced::Missing => return Err(SyncError::Failed("The remote file could not be linked".into())),
+            Ok(Synced::Deferred) => continue,
+            Ok(Synced::Differs | Synced::Missing) => return Err(SyncError::Failed("The remote file could not be linked".into())),
+            Err(e) => return Err(e),
         };
         keep_state(store, &working, remote, &outcome, hooks.in_step.take())?;
         return Ok(outcome);
