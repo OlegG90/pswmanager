@@ -92,7 +92,8 @@ type Held = HashMap<String, (Hold, Option<Revision>)>;
 /// sync looks at the tag first, and does not read the file again while the
 /// tag stays.
 // SYNCKIT-CANDIDATE: a refused remote file is read whole on every pass, and
-// later passes lose the refusal's reason (so the app defers instead).
+// later passes lose the refusal's reason, so the app defers instead
+// (OlegG90/synckit#35).
 fn held() -> &'static Mutex<Held> {
     static HELD: OnceLock<Mutex<Held>> = OnceLock::new();
     HELD.get_or_init(Mutex::default)
@@ -390,7 +391,8 @@ impl FileHooks for Hooks<'_> {
         }
         let saved = hash_hex(&self.bytes()?);
         // SYNCKIT-CANDIDATE: `replace_local` saying the version it saved
-        // differs from the remote file, so the pass sends it up.
+        // differs from the remote file, so the pass sends it up
+        // (OlegG90/synckit#36).
         if matches!(*self.taken.borrow(), Some(Outcome::Merged(_))) {
             return Ok(Some(format!("rewritten {saved}")));
         }
