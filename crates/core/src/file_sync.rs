@@ -5,23 +5,17 @@
 //! decision until the clouds move onto SyncKit too.
 
 use crate::dbfile::{hash_hex, sibling, KeyChange, OpenError, Snapshot, REMOTE_BAK};
-use crate::encryption::TOO_COSTLY;
-use crate::remote::{FileStore, Location, Remote};
+use crate::remote::{revision_text, FileStore, Location, Remote};
 use crate::session::Session;
 use crate::store::{self, Store};
-use crate::sync::{Outcome, SyncError};
+use crate::sync::{cannot_open, synced, Outcome, SyncError, ATTEMPTS};
 use keepass::Database;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use synckit::{Engine, FileHooks, Handler, Job, Link, Local, Merge, Revision, StoreError, Synced, Verdict};
-
-/// How many passes a sync runs before it gives up: a merge that found the
-/// working copy changed under it, or a download the key had to rewrite, takes
-/// another one.
-const PASSES: usize = 3;
 
 /// SyncKit's engine for the data folder `dir`: one per folder in the process,
 /// shared by the window and the background upload, so two passes on one
@@ -32,16 +26,16 @@ fn engine(dir: &Path) -> Result<Engine, SyncError> {
     if let Some(engine) = engines.get(dir) {
         return Ok(engine.clone());
     }
-    let engine = Engine::start(dir, None, Vec::new(), Arc::new(Passes)).map_err(|e| SyncError::Failed(format!("Cannot start syncing: {e}")))?;
+    let engine = Engine::start(dir, None, Vec::new(), Arc::new(Unscheduled)).map_err(|e| SyncError::Failed(format!("Cannot start syncing: {e}")))?;
     engines.insert(dir.to_path_buf(), engine.clone());
     Ok(engine)
 }
 
 /// The engine's handler. The app runs each pass itself when it syncs (its own
 /// schedule, the unlock, the background upload), so the engine queues nothing.
-struct Passes;
+struct Unscheduled;
 
-impl Handler for Passes {
+impl Handler for Unscheduled {
     fn run(&self, _: &Job) -> Result<(), StoreError> {
         Ok(())
     }
@@ -78,12 +72,23 @@ fn store_id(location: &Location) -> Option<&'static str> {
     }
 }
 
-/// Remote files a pass found changed while the database was locked, by
-/// dataset, at the store's strong tag: until that changes, a pass while still
-/// locked waits for the unlock without reading the file again.
-fn waiting() -> &'static Mutex<HashMap<String, Revision>> {
-    static WAITING: OnceLock<Mutex<HashMap<String, Revision>>> = OnceLock::new();
-    WAITING.get_or_init(Mutex::default)
+/// Why a pass held the remote file back.
+#[derive(Clone, Copy, PartialEq)]
+enum Hold {
+    /// It changed, and the database is locked.
+    Unlock,
+    /// No key here opens it.
+    OtherKey,
+    /// It asks for too costly a key derivation.
+    TooCostly,
+}
+
+/// The remote files a pass held back, by dataset, with the store's strong tag
+/// at the time: a sync looks at the tag first only for these, and does not
+/// read a file again while it waits for the same thing.
+fn held() -> &'static Mutex<HashMap<String, (Hold, Revision)>> {
+    static HELD: OnceLock<Mutex<HashMap<String, (Hold, Revision)>>> = OnceLock::new();
+    HELD.get_or_init(Mutex::default)
 }
 
 /// Syncs the working copy with the remote file `file` ([crate::sync::sync]).
@@ -93,24 +98,31 @@ pub(crate) fn sync(file: &FileStore, remote: &dyn Remote, store: &Store, session
     let (working, state) = synced(store).ok_or_else(|| SyncError::Failed("The database is not synced".into()))?;
     let engine = engine(store.dir())?;
     let dataset = dataset(&working, &state.location);
-    let tag = strong_tag(file)?;
+    let before = held().lock().unwrap().get(&dataset).map(|(hold, _)| *hold);
+    // A file held back before is looked at first; any other is left to SyncKit,
+    // which looks at it itself.
+    let tag = match before {
+        Some(_) => strong_tag(file)?,
+        None => None,
+    };
     if let Some(known) = known(&dataset, tag.as_ref(), session) {
         return known;
     }
     let mut taken = None;
-    for _ in 0..PASSES {
+    for _ in 0..ATTEMPTS {
         let hooks = Hooks::new(&working, session);
         let pass = match engine.sync_file(&dataset, file.store.as_ref(), &file.path, &hooks) {
             // Not linked yet in SyncKit (just linked, or linked before the
             // app synced through it), or the remote file is gone.
-            Ok(Synced::Differs | Synced::Missing) => engine.link_file(&dataset, file.store.as_ref(), &file.path, &hooks, link_choice(&working, &state, remote)),
+            Ok(unlinked @ (Synced::Differs | Synced::Missing)) => {
+                engine.link_file(&dataset, file.store.as_ref(), &file.path, &hooks, link_choice(&unlinked, &working, &state, remote))
+            }
             other => other,
         };
         taken = hooks.taken.take().or(taken);
-        let deferred = matches!(pass, Ok(Synced::Deferred));
-        remember_waiting(&dataset, tag.as_ref(), deferred && !session.is_unlocked());
+        let hold = hooks.hold.get().or((matches!(pass, Ok(Synced::Deferred)) && !session.is_unlocked()).then_some(Hold::Unlock));
+        keep_hold(&dataset, hold, file, tag.as_ref(), session);
         if let Some(problem) = hooks.problem.take() {
-            note_unopened(&problem, file, tag.as_ref(), session);
             return Err(problem);
         }
         let outcome = match pass.map_err(|e| SyncError::from((file.error)(e)))? {
@@ -138,67 +150,63 @@ fn strong_tag(file: &FileStore) -> Result<Option<Revision>, SyncError> {
 }
 
 /// What a sync gives without reading the remote file, when its tag says it
-/// is one already found waiting: for the unlock, or for a key no device here
-/// knows ([Snapshot::known_unopened]), or refused ([Snapshot::known_refused]).
+/// is one held back before: still locked, it waits for the unlock; unlocked,
+/// one no key here opens ([Snapshot::known_unopened]), or refused
+/// ([Snapshot::known_refused]), waits for a key or a change.
 fn known(dataset: &str, tag: Option<&Revision>, session: &Session) -> Option<Result<Outcome, SyncError>> {
     let tag = tag?;
     let Ok(Some(since)) = session.read(|v| v.snapshot()) else {
-        return (waiting().lock().unwrap().get(dataset) == Some(tag)).then_some(Ok(Outcome::WaitingForUnlock));
+        let waits = held().lock().unwrap().get(dataset) == Some(&(Hold::Unlock, tag.clone()));
+        return waits.then_some(Ok(Outcome::WaitingForUnlock));
     };
-    let text = crate::remote::revision_text(tag.clone());
+    let text = revision_text(tag.clone());
     if since.known_unopened(&text) {
         return Some(Err(SyncError::OtherKey));
     }
-    since.known_refused(&text).then(|| Err(too_costly()))
+    since.known_refused(&text).then(|| Err(cannot_open(crate::encryption::TOO_COSTLY)))
 }
 
-/// Keeps, or forgets, that the remote file at `tag` waits for the unlock.
-fn remember_waiting(dataset: &str, tag: Option<&Revision>, waits: bool) {
-    let mut waiting = waiting().lock().unwrap();
-    match tag {
-        Some(tag) if waits => waiting.insert(dataset.to_string(), tag.clone()),
-        _ => waiting.remove(dataset),
-    };
-}
-
-/// Keeps that the remote file at `tag` opens with no key known, or was
-/// refused, so it is not read again until it changes or a key is added: when
-/// the store still names it so, it is the file the pass read.
-fn note_unopened(problem: &SyncError, file: &FileStore, tag: Option<&Revision>, session: &Session) {
-    let Some(tag) = tag else { return };
-    if strong_tag(file).ok().flatten().as_ref() != Some(tag) {
+/// Keeps why the pass held the remote file back, at the store's tag now, or
+/// forgets it. A file no key opens, or refused, is noted with the database's
+/// keys when the tag is still the one the sync started from: then it is the
+/// file the pass read.
+fn keep_hold(dataset: &str, hold: Option<Hold>, file: &FileStore, before: Option<&Revision>, session: &Session) {
+    let now = hold.and_then(|_| strong_tag(file).ok().flatten());
+    let mut held = held().lock().unwrap();
+    let (Some(hold), Some(now)) = (hold, now) else {
+        held.remove(dataset);
         return;
+    };
+    if before == Some(&now) {
+        if let Ok(Some(since)) = session.read(|v| v.snapshot()) {
+            match hold {
+                Hold::OtherKey => since.note_unopened(&revision_text(now.clone())),
+                Hold::TooCostly => since.note_refused(&revision_text(now.clone())),
+                Hold::Unlock => {}
+            }
+        }
     }
-    let Ok(Some(since)) = session.read(|v| v.snapshot()) else { return };
-    let text = crate::remote::revision_text(tag.clone());
-    match problem {
-        SyncError::OtherKey => since.note_unopened(&text),
-        SyncError::Failed(message) if *message == too_costly_message() => since.note_refused(&text),
-        _ => {}
-    }
+    held.insert(dataset.to_string(), (hold, now));
 }
 
-fn too_costly_message() -> String {
-    format!("The remote copy cannot be opened: {TOO_COSTLY}")
-}
-
-fn too_costly() -> SyncError {
-    SyncError::Failed(too_costly_message())
-}
-
-/// How a database not linked in SyncKit yet links with a remote file that
-/// differs, from the app's sync state: the person's choice when linking
+/// How a database not linked in SyncKit yet links with the remote file, from
+/// the app's sync state: the person's choice when linking
 /// ([crate::sync::link]), or, for a database the app synced before, which
-/// side changed since. A remote file gone is put back whatever the choice.
-fn link_choice(working: &Path, state: &store::Remote, remote: &dyn Remote) -> Link {
+/// side changed since. A remote file gone is put back.
+fn link_choice(unlinked: &Synced, working: &Path, state: &store::Remote, remote: &dyn Remote) -> Link {
+    if *unlinked == Synced::Missing {
+        return Link::KeepLocal;
+    }
     let local = fs::read(working).ok().map(|bytes| hash_hex(&bytes));
-    match (&state.revision, &state.synced) {
-        // Keep this file: only the local side counts as changed.
-        (Some(_), None) => Link::KeepLocal,
+    // The remote file is still the one the app last saw (or the person chose
+    // over): a weak tag can name two versions, so it never says so.
+    let unchanged_there = || state.revision.as_ref().is_some_and(|seen| !seen.starts_with("W/") && remote.revision().ok().flatten().as_ref() == Some(seen));
+    match &state.synced {
         // Nothing changed here since: the remote file is taken.
-        (_, Some(synced)) if local.as_ref() == Some(synced) => Link::UseRemote,
-        // Nothing changed there since: this file goes up.
-        (Some(revision), _) if remote.revision().ok().flatten().as_ref() == Some(revision) => Link::KeepLocal,
+        Some(synced) if local.as_ref() == Some(synced) => Link::UseRemote,
+        // Nothing changed there since (Keep this file, or only this side
+        // changed): this file goes up.
+        _ if unchanged_there() => Link::KeepLocal,
         _ => Link::Merge,
     }
 }
@@ -223,14 +231,6 @@ fn keep_state(store: &Store, working: &Path, remote: &dyn Remote, outcome: &Outc
     })
 }
 
-/// The working copy and the remote it is synced with, if it is.
-fn synced(store: &Store) -> Option<(PathBuf, store::Remote)> {
-    store.read(|s| {
-        let current = s.current()?;
-        Some((current.file.clone(), current.remote.clone()?))
-    })
-}
-
 /// A remote file `verify` read with the database's keys, for the merge or the
 /// download after it.
 struct Read {
@@ -252,6 +252,8 @@ struct Hooks<'a> {
     /// Why the pass stopped, when the app stopped it (a key, a refused file,
     /// the working copy unreadable): said as it is, not as a store failure.
     problem: RefCell<Option<SyncError>>,
+    /// Why `verify` held the remote file back.
+    hold: Cell<Option<Hold>>,
     /// The working copy's mark when it was last found in step with the
     /// remote file, or saved so.
     in_step: RefCell<Option<String>>,
@@ -259,7 +261,7 @@ struct Hooks<'a> {
 
 impl<'a> Hooks<'a> {
     fn new(working: &'a Path, session: &'a Session) -> Self {
-        Hooks { working, session, read: RefCell::default(), taken: RefCell::default(), problem: RefCell::default(), in_step: RefCell::default() }
+        Hooks { working, session, read: RefCell::default(), taken: RefCell::default(), problem: RefCell::default(), hold: Cell::default(), in_step: RefCell::default() }
     }
 
     /// Stops the pass with `problem`, which [sync] gives.
@@ -314,9 +316,8 @@ impl FileHooks for Hooks<'_> {
         Ok(Local { bytes, mark })
     }
 
-    /// Changes kept in the database and not written yet count too.
     fn local_changed_since(&self, mark: &str) -> bool {
-        let changed = self.bytes().map_or(true, |bytes| hash_hex(&bytes) != mark) || self.unsaved();
+        let changed = self.bytes().map_or(true, |bytes| hash_hex(&bytes) != mark);
         if !changed {
             *self.in_step.borrow_mut() = Some(mark.to_string());
         }
@@ -335,11 +336,15 @@ impl FileHooks for Hooks<'_> {
                 Verdict::Accept
             }
             Err(OpenError::OtherKey(_)) => {
+                self.hold.set(Some(Hold::OtherKey));
                 self.fail(SyncError::OtherKey);
                 Verdict::Defer
             }
             Err(refused) => {
-                self.fail(SyncError::Failed(format!("The remote copy cannot be opened: {refused}")));
+                if refused == OpenError::TooCostly {
+                    self.hold.set(Some(Hold::TooCostly));
+                }
+                self.fail(cannot_open(refused));
                 Verdict::Defer
             }
         }
@@ -358,19 +363,21 @@ impl FileHooks for Hooks<'_> {
     }
 
     /// The merge saved the working copy already; a download is taken into the
-    /// unlocked database, which saves it. A remote file the key rewrites as it
-    /// comes down is marked changed here, so the next pass sends it up.
+    /// unlocked database, which saves it, merged with the changes it keeps
+    /// and has not written yet. A remote file rewritten as it comes down (by
+    /// the key, or those changes) is marked changed here, so the next pass
+    /// sends it up.
     fn replace_local(&self, bytes: &[u8], mark: &str) -> Result<Option<String>, String> {
         let now = hash_hex(&self.bytes()?);
         if now == hash_hex(bytes) {
             *self.in_step.borrow_mut() = Some(now.clone());
             return Ok(Some(now));
         }
-        if now != mark || self.unsaved() {
+        if now != mark {
             return Ok(None);
         }
         let Some(read) = self.read_of(bytes) else { return Err(self.fail(SyncError::Failed("The remote copy was not checked".into()))) };
-        if !self.take(read, bytes, false)? {
+        if !self.take(read, bytes, self.unsaved())? {
             return Ok(None);
         }
         let saved = hash_hex(&self.bytes()?);

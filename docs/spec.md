@@ -1000,7 +1000,8 @@ working copy has changed since that sync.
   upload is a `PUT` the server refuses unless the file is still at the `ETag` the last sync saw
   (`If-None-Match: *` for a new file), and a file's strong `ETag` is read first, so an unchanged file is not
   downloaded. A login the server turns down (401) asks to connect again; one it lets read but not write
-  (403, a read-only share) says to check its permissions on the server. `https://` is needed, except to a server on the home network or
+  (403, a read-only share) says to check its permissions on the server.
+  `https://` is needed, except to a server on the home network or
   Tailscale (a private address, a single-label or `.local` / `.lan` name, `100.64.0.0/10`, `*.ts.net`),
   where `http://` is allowed and the form says the password then travels in the clear. A server with a
   self-signed certificate is refused (a real one: `tailscale cert`, Let's Encrypt). A password that

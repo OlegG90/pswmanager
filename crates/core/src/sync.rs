@@ -12,7 +12,7 @@ use crate::store::{self, Store};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const ATTEMPTS: usize = 3;
+pub(crate) const ATTEMPTS: usize = 3;
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
@@ -60,6 +60,11 @@ impl From<RemoteError> for SyncError {
 
 fn failed(message: impl ToString) -> SyncError {
     SyncError::Failed(message.to_string())
+}
+
+/// A remote file that did not open for `why`.
+pub(crate) fn cannot_open(why: impl std::fmt::Display) -> SyncError {
+    failed(format!("The remote copy cannot be opened: {why}"))
 }
 
 /// Why nothing new links to the store `location` lives in, and no sync runs
@@ -120,7 +125,7 @@ fn attempt(remote: &dyn Remote, store: &Store, session: &Session) -> Result<Opti
             }
             // Nor one refused unopened, whatever the key.
             if revision.as_deref().is_some_and(|r| since.known_refused(r)) {
-                return Err(failed(format!("The remote copy cannot be opened: {TOO_COSTLY}")));
+                return Err(cannot_open(TOO_COSTLY));
             }
             let changed_here = unsaved || Some(working_hash(&working)?) != state.synced;
             let (bytes, revision) = remote.download()?;
@@ -135,7 +140,7 @@ fn attempt(remote: &dyn Remote, store: &Store, session: &Session) -> Result<Opti
                     if refused == OpenError::TooCostly {
                         since.note_refused(&revision);
                     }
-                    return Err(failed(format!("The remote copy cannot be opened: {refused}")));
+                    return Err(cannot_open(refused));
                 }
             };
             outcome = match session.with_mut(|v| v.take_remote(&since, theirs, key_change, &bytes, changed_here)) {
@@ -182,7 +187,7 @@ fn attempt(remote: &dyn Remote, store: &Store, session: &Session) -> Result<Opti
 }
 
 /// The working copy and the remote it is synced with, if it is.
-fn synced(store: &Store) -> Option<(PathBuf, store::Remote)> {
+pub(crate) fn synced(store: &Store) -> Option<(PathBuf, store::Remote)> {
     store.read(|s| {
         let current = s.current()?;
         Some((current.file.clone(), current.remote.clone()?))
@@ -387,6 +392,8 @@ pub fn take_remote_with_key(store: &Store, working: &Path, key: &keepass::Databa
     if check_header(&bytes).is_err() || keepass::Database::parse(&bytes, key.clone()).is_err() {
         return Ok(RemoteKey::NotThere);
     }
+    // Both sides are this file now: SyncKit links them anew.
+    crate::file_sync::forget(store, working, &state.location);
     if store.read(|s| s.current().is_some_and(is_pending)) {
         return Err("This key opens the remote file, but this device has changes not sent yet, which only the old master password or key file opens: unlock with that first, and the new key is asked for then".into());
     }
@@ -410,6 +417,7 @@ pub fn ensure_working_copy(store: &Store) -> Result<(), String> {
     if working.exists() {
         return Ok(());
     }
+    crate::file_sync::forget(store, &working, &state.location);
     let remote = download_into(&working, state.location)?;
     store
         .update(|s| {
@@ -799,7 +807,7 @@ mod tests {
         let planted = crate::encryption::tests::too_costly(&fs::read(&s.remote.path).unwrap());
         fs::write(&s.remote.path, &planted).unwrap();
         let counting = Counting(&s.remote, Mutex::new(0));
-        let refused = || Err(SyncError::Failed(format!("The remote copy cannot be opened: {TOO_COSTLY}")));
+        let refused = || Err(cannot_open(TOO_COSTLY));
 
         assert_eq!(sync(&counting, &s.store, &s.session), refused());
         assert_eq!(sync(&counting, &s.store, &s.session), refused());
@@ -888,9 +896,10 @@ mod tests {
         let phone = DatabaseKey::new().with_password("phone");
         s.elsewhere_keyed(key(), phone.clone(), |db| db.meta.master_key_changed = Some(keepass::db::Times::now()));
         let before = reads();
-        assert_eq!(sync(), Err(SyncError::OtherKey));
-        assert_eq!(sync(), Err(SyncError::OtherKey));
-        assert_eq!(reads(), before + 1);
+        for _ in 0..3 {
+            assert_eq!(sync(), Err(SyncError::OtherKey));
+        }
+        assert_eq!(reads(), before + 2, "read again once with its tag known, then not");
         s.session.with_mut(|v| v.remember_key(phone.clone())).unwrap();
         assert!(sync().is_ok());
         assert!(s.uses_key("phone"));
@@ -1042,6 +1051,31 @@ mod tests {
                 _ => assert!(!added && mine && sibling(&second, ".remote.bak").exists(), "{choice:?}"),
             }
         }
+    }
+
+    #[test]
+    fn a_remote_file_gone_is_put_back() {
+        let s = setup();
+        assert_eq!(s.sync(), Ok(Outcome::UpToDate));
+        fs::remove_file(&s.remote.path).unwrap();
+        assert_eq!(s.sync(), Ok(Outcome::Uploaded));
+        let working = s.store.read(|st| st.current.clone()).unwrap();
+        assert_eq!(fs::read(&s.remote.path).unwrap(), fs::read(working).unwrap());
+    }
+
+    #[test]
+    fn keeping_this_file_merges_a_change_made_there_after_the_choice() {
+        let s = setup();
+        let second = second_database(&s);
+        s.edit_here("Mail", "here");
+        s.elsewhere(|db| db.root_mut().add_entry().set_unprotected(fields::TITLE, "Added there"));
+        let folder = Location::Folder { path: s.remote.path.clone() };
+        assert_eq!(link(&s.store, &second, folder, Some(LinkChoice::KeepLocal), None), Ok(true));
+        // Another device writes before the first sync carries the choice out.
+        s.elsewhere(|db| db.root_mut().add_entry().set_unprotected(fields::TITLE, "Added after the choice"));
+        assert!(matches!(s.sync(), Ok(Outcome::Merged(_))));
+        assert!(s.remote_titles().contains(&"Added after the choice".to_string()));
+        assert_eq!(s.remote_password("Mail"), "here");
     }
 
     #[test]
