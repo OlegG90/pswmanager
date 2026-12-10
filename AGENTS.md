@@ -35,10 +35,12 @@ a tray app for Windows and an app for Android. The specifications are the source
 ## SyncKit
 
 [SyncKit](https://github.com/OlegG90/synckit) is the sync library shared with Book Reader. PswManager
-moves onto it in parts (SyncKit's spec §10, step 3: WebDAV and a folder first, with the KeePass merge as
-the app's class A hook). `crates/core` takes it by tag, like Book Reader does. A database in a folder or
-on a WebDAV server syncs through SyncKit's class A (`crates/core/src/file_sync.rs`), with the KeePass merge
-as the app's hooks; the clouds and Android's documents still use the app's own sync (`sync.rs`).
+moves onto it in parts (SyncKit's spec §10: WebDAV and a folder in step 3, the clouds in step 4, with the
+KeePass merge as the app's class A hook). `crates/core` takes it by tag, like Book Reader does. A database
+in a folder, on a WebDAV server or in a cloud syncs through SyncKit's class A
+(`crates/core/src/file_sync.rs`), with the KeePass merge as the app's hooks; the clouds' stores are
+SyncKit's (`crates/core/src/clouds.rs`), their sign-in still the app's (`oauth.rs`). Android's documents
+still use the app's own sync (`sync.rs`).
 
 - **New stores are written in SyncKit, not here.** A store PswManager needs is the trigger to move that
   part onto SyncKit.

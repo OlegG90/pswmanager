@@ -148,7 +148,7 @@ impl Remote for WebDavFile {
     }
 
     fn file_store(&self) -> Result<Option<FileStore>, RemoteError> {
-        Ok(Some(FileStore { store: Box::new(store()?), path: self.name.clone(), error: failed }))
+        Ok(Some(FileStore { store: std::sync::Arc::new(store()?), path: self.name.clone(), error: Box::new(failed) }))
     }
 }
 

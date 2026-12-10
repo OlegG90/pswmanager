@@ -14,6 +14,7 @@ pub mod card;
 pub mod cxf;
 pub mod dbfile;
 pub mod documents;
+pub mod clouds;
 pub mod dropbox;
 pub mod edit;
 pub mod encryption;

@@ -539,6 +539,9 @@ background.
     with its *custom URI scheme* turned on (Google keeps it off for new Android clients); the redirect is
     `io.github.olegg90.pswmanager:/oauth2redirect`, and the client has no secret.
 - The same narrow access as on Windows (Dropbox's app folder, OneDrive's app folder, Google's `drive.file`).
+- The clouds' files are reached through SyncKit's stores and synced through its class A, as on Windows
+  (#439, *Connecting a cloud account* in `spec.md`); the sign-in above stays the app's, and SyncKit renews
+  the access token with the refresh token kept here.
 - The refresh token is kept in the app's private storage, **encrypted with a key in the Android Keystore**
   (not bound to a biometric, so the background upload can use it). *Use another database…* deletes it; the
   working copy stays.

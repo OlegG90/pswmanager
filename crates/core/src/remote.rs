@@ -1,9 +1,11 @@
 //! Where a synced database lives besides this PC: a store the app reads and
 //! writes whole files in, each version marked by a revision.
 
+use crate::clouds;
 use crate::modules;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use synckit::{Kind, Precondition, Revision, Store, StoreError};
 
 /// Why talking to a store failed.
@@ -38,7 +40,7 @@ pub trait Remote: Send + Sync {
     fn upload(&self, bytes: &[u8], expected: Option<&str>) -> Result<String, RemoteError>;
     /// The file as SyncKit's store reaches it, when the sync goes through
     /// SyncKit's class A ([crate::file_sync]); `None` for a store whose
-    /// decision and merge are still the app's own ([crate::sync]).
+    /// decision and merge are still the app's own ([crate::sync]): a document.
     fn file_store(&self) -> Result<Option<FileStore>, RemoteError> {
         Ok(None)
     }
@@ -46,11 +48,11 @@ pub trait Remote: Send + Sync {
 
 /// A remote file in one of SyncKit's stores.
 pub struct FileStore {
-    pub store: Box<dyn Store>,
+    pub store: Arc<dyn Store>,
     /// The file's path in the store.
     pub path: String,
     /// The store's failure as the app says it.
-    pub error: fn(StoreError) -> RemoteError,
+    pub error: Box<dyn Fn(StoreError) -> RemoteError>,
 }
 
 /// Which store a database is synced with, as the state file keeps it.
@@ -61,10 +63,13 @@ pub enum Location {
     Folder { path: PathBuf },
     /// A file in the app's Dropbox folder, by its path there (`/base.kdbx`).
     Dropbox { path: String },
-    /// A file in the Drive's PswManager folder, by its id; `name` is for people.
-    GoogleDrive { id: String, name: String },
-    /// A file in OneDrive's app folder, by its item id; `name` is for people.
-    OneDrive { id: String, name: String },
+    /// A file in the Drive's PswManager folder, by its name there. A state
+    /// kept before the clouds went through SyncKit has the file's id too,
+    /// which is no longer read.
+    GoogleDrive { name: String },
+    /// A file in OneDrive's app folder, by its name there (an item id kept
+    /// before is no longer read).
+    OneDrive { name: String },
     /// A document the platform reaches by a reference ([crate::documents]); `name` is for people.
     Document { uri: String, name: String },
     /// A file in the folder on the WebDAV server the app is connected to, by
@@ -86,7 +91,8 @@ pub enum Cloud {
     WebDav,
 }
 
-/// A database file in a cloud store: its id there (a path for Dropbox) and name.
+/// A database file in a cloud store: its id there (a path for Dropbox, else
+/// its name) and name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CloudFile {
     pub id: String,
@@ -132,8 +138,8 @@ impl Cloud {
     pub fn location(self, file: CloudFile) -> Location {
         match self {
             Cloud::Dropbox => Location::Dropbox { path: file.id },
-            Cloud::Google => Location::GoogleDrive { id: file.id, name: file.name },
-            Cloud::OneDrive => Location::OneDrive { id: file.id, name: file.name },
+            Cloud::Google => Location::GoogleDrive { name: file.name },
+            Cloud::OneDrive => Location::OneDrive { name: file.name },
             Cloud::WebDav => Location::WebDav { name: file.name },
         }
     }
@@ -166,7 +172,7 @@ impl Location {
         match self {
             Location::Folder { path } => file_name(path),
             Location::Dropbox { path } => file_name(Path::new(path.rsplit('/').next().unwrap_or_default())),
-            Location::GoogleDrive { name, .. } | Location::OneDrive { name, .. } | Location::Document { name, .. } | Location::WebDav { name } => {
+            Location::GoogleDrive { name } | Location::OneDrive { name } | Location::Document { name, .. } | Location::WebDav { name } => {
                 file_name(Path::new(name))
             }
         }
@@ -213,6 +219,16 @@ pub(crate) fn store_plugins() -> &'static [&'static dyn modules::StorePlugin] {
 /// has one, as [store_plugins] lists them.
 fn plugin(id: &str) -> &'static dyn modules::StorePlugin {
     store_plugins().iter().find(|plugin| plugin.id() == id).copied().expect("a plugin for every store kind")
+}
+
+/// A database file in a cloud's app folder, by its name there.
+fn in_cloud(cloud: Cloud, name: &str) -> clouds::InCloud {
+    clouds::InCloud { cloud, name: name.to_string() }
+}
+
+/// Files a store finds by their names: each one's id is its name.
+fn named(names: Vec<String>) -> Result<Vec<CloudFile>, RemoteError> {
+    Ok(names.into_iter().map(|name| CloudFile { id: name.clone(), name }).collect())
 }
 
 struct FolderPlugin;
@@ -274,16 +290,16 @@ impl modules::StorePlugin for DropboxPlugin {
         true
     }
     fn list(&self) -> Result<Vec<CloudFile>, RemoteError> {
-        Ok(crate::dropbox::list_databases()?.into_iter().map(|path| CloudFile { name: path.trim_start_matches('/').to_string(), id: path }).collect())
+        Ok(clouds::list_databases(Cloud::Dropbox)?.into_iter().map(|name| CloudFile { id: format!("/{name}"), name }).collect())
     }
     fn create(&self, name: &str, bytes: &[u8]) -> Result<(Location, String), RemoteError> {
-        let path = format!("/{name}");
-        let revision = crate::dropbox::Dropbox { path: path.clone() }.upload(bytes, None)?;
-        Ok((Location::Dropbox { path }, revision))
+        let revision = in_cloud(Cloud::Dropbox, name).upload(bytes, None)?;
+        Ok((Location::Dropbox { path: format!("/{name}") }, revision))
     }
     fn open(&self, location: &Location) -> Box<dyn Remote> {
         let Location::Dropbox { path } = location else { unreachable!("the Dropbox plugin opens a Dropbox file") };
-        Box::new(crate::dropbox::Dropbox { path: path.clone() })
+        // The app folder is flat: the path is `/` and the name.
+        Box::new(in_cloud(Cloud::Dropbox, path.trim_start_matches('/')))
     }
     fn provider(&self) -> Option<&'static crate::oauth::Provider> {
         Some(&crate::dropbox::DROPBOX)
@@ -311,21 +327,21 @@ impl modules::StorePlugin for GooglePlugin {
         true
     }
     fn list(&self) -> Result<Vec<CloudFile>, RemoteError> {
-        Ok(crate::google::list_databases()?.into_iter().map(|(id, name)| CloudFile { id, name }).collect())
+        named(clouds::list_databases(Cloud::Google)?)
     }
     fn create(&self, name: &str, bytes: &[u8]) -> Result<(Location, String), RemoteError> {
-        let (id, revision) = crate::google::create(name, bytes)?;
-        Ok((Location::GoogleDrive { id, name: name.to_string() }, revision))
+        let revision = in_cloud(Cloud::Google, name).upload(bytes, None)?;
+        Ok((Location::GoogleDrive { name: name.to_string() }, revision))
     }
     fn open(&self, location: &Location) -> Box<dyn Remote> {
-        let Location::GoogleDrive { id, .. } = location else { unreachable!("the Google Drive plugin opens a Drive file") };
-        Box::new(crate::google::GoogleDrive { id: id.clone() })
+        let Location::GoogleDrive { name } = location else { unreachable!("the Google Drive plugin opens a Drive file") };
+        Box::new(in_cloud(Cloud::Google, name))
     }
     fn provider(&self) -> Option<&'static crate::oauth::Provider> {
         Some(&crate::google::GOOGLE)
     }
     fn describe(&self, location: &Location) -> String {
-        let Location::GoogleDrive { name, .. } = location else { unreachable!("the Google Drive plugin describes a Drive file") };
+        let Location::GoogleDrive { name } = location else { unreachable!("the Google Drive plugin describes a Drive file") };
         format!("Google Drive: {}/{name}", crate::google::FOLDER)
     }
     fn name(&self) -> &'static str {
@@ -347,21 +363,21 @@ impl modules::StorePlugin for OneDrivePlugin {
         true
     }
     fn list(&self) -> Result<Vec<CloudFile>, RemoteError> {
-        Ok(crate::onedrive::list_databases()?.into_iter().map(|(id, name)| CloudFile { id, name }).collect())
+        named(clouds::list_databases(Cloud::OneDrive)?)
     }
     fn create(&self, name: &str, bytes: &[u8]) -> Result<(Location, String), RemoteError> {
-        let (id, revision) = crate::onedrive::create(name, bytes)?;
-        Ok((Location::OneDrive { id, name: name.to_string() }, revision))
+        let revision = in_cloud(Cloud::OneDrive, name).upload(bytes, None)?;
+        Ok((Location::OneDrive { name: name.to_string() }, revision))
     }
     fn open(&self, location: &Location) -> Box<dyn Remote> {
-        let Location::OneDrive { id, .. } = location else { unreachable!("the OneDrive plugin opens a OneDrive file") };
-        Box::new(crate::onedrive::OneDrive { id: id.clone() })
+        let Location::OneDrive { name } = location else { unreachable!("the OneDrive plugin opens a OneDrive file") };
+        Box::new(in_cloud(Cloud::OneDrive, name))
     }
     fn provider(&self) -> Option<&'static crate::oauth::Provider> {
         Some(&crate::onedrive::ONEDRIVE)
     }
     fn describe(&self, location: &Location) -> String {
-        let Location::OneDrive { name, .. } = location else { unreachable!("the OneDrive plugin describes a OneDrive file") };
+        let Location::OneDrive { name } = location else { unreachable!("the OneDrive plugin describes a OneDrive file") };
         format!("OneDrive: {}/{name}", crate::onedrive::FOLDER)
     }
     fn name(&self) -> &'static str {
@@ -383,7 +399,7 @@ impl modules::StorePlugin for WebDavPlugin {
         true
     }
     fn list(&self) -> Result<Vec<CloudFile>, RemoteError> {
-        Ok(crate::webdav::list_databases()?.into_iter().map(|name| CloudFile { id: name.clone(), name }).collect())
+        named(crate::webdav::list_databases()?)
     }
     fn create(&self, name: &str, bytes: &[u8]) -> Result<(Location, String), RemoteError> {
         let revision = crate::webdav::WebDavFile { name: name.to_string() }.upload(bytes, None)?;
@@ -497,7 +513,7 @@ impl Remote for Folder {
 
     fn file_store(&self) -> Result<Option<FileStore>, RemoteError> {
         let (store, path) = self.store()?;
-        Ok(Some(FileStore { store: Box::new(store), path, error: remote_error }))
+        Ok(Some(FileStore { store: Arc::new(store), path, error: Box::new(remote_error) }))
     }
 }
 
@@ -600,12 +616,20 @@ mod tests {
     }
 
     #[test]
+    fn a_cloud_file_kept_by_its_id_before_is_read_by_its_name() {
+        let kept = r#"{"kind":"oneDrive","id":"01ABC","name":"base.kdbx"}"#;
+        assert_eq!(serde_json::from_str::<Location>(kept).unwrap(), Location::OneDrive { name: "base.kdbx".into() });
+        let kept = r#"{"kind":"googleDrive","id":"1xyz","name":"base.kdbx"}"#;
+        assert_eq!(serde_json::from_str::<Location>(kept).unwrap(), Location::GoogleDrive { name: "base.kdbx".into() });
+    }
+
+    #[test]
     fn every_location_kind_has_its_plugin() {
         let locations = [
             Location::Folder { path: PathBuf::from("a.kdbx") },
             Location::Dropbox { path: "/a.kdbx".into() },
-            Location::GoogleDrive { id: "1".into(), name: "a.kdbx".into() },
-            Location::OneDrive { id: "1".into(), name: "a.kdbx".into() },
+            Location::GoogleDrive { name: "a.kdbx".into() },
+            Location::OneDrive { name: "a.kdbx".into() },
             Location::Document { uri: "content://a".into(), name: "a.kdbx".into() },
             Location::WebDav { name: "a.kdbx".into() },
         ];
