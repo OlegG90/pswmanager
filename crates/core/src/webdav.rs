@@ -3,9 +3,10 @@
 //! folder, holding the database files. Its address, user name and password
 //! are kept together in the secret store, never in the state file.
 
-use crate::remote::{remote_error, revision_of, revision_text, FileStore, Remote, RemoteError};
+use crate::remote::{database_names, remote_error, revision_of, revision_text, FileStore, Remote, RemoteError};
 use crate::secrets;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use synckit::{Kind, Precondition, Secret, Store, WebDavConfig};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -88,9 +89,7 @@ pub fn connection() -> Option<Connection> {
 
 /// The database files in the folder, by name.
 pub fn list_databases() -> Result<Vec<String>, RemoteError> {
-    let mut names: Vec<String> = store()?.list("").map_err(failed)?.into_iter().map(|e| e.name).filter(|n| n.to_lowercase().ends_with(".kdbx")).collect();
-    names.sort_by_key(|n| n.to_lowercase());
-    Ok(names)
+    Ok(database_names(store()?.list("").map_err(failed)?))
 }
 
 /// Whether `address` names a host on the home network, which Android 17 lets
@@ -148,7 +147,7 @@ impl Remote for WebDavFile {
     }
 
     fn file_store(&self) -> Result<Option<FileStore>, RemoteError> {
-        Ok(Some(FileStore { store: Box::new(store()?), path: self.name.clone(), error: failed }))
+        Ok(Some(FileStore { store: Arc::new(store()?), path: self.name.clone(), error: failed }))
     }
 }
 

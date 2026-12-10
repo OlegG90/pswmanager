@@ -984,6 +984,17 @@ working copy has changed since that sync.
   registration), for personal Microsoft accounts. A file is downloaded from the short-lived address
   OneDrive gives for it, so the access token is never sent to another host; Microsoft hands out a new
   refresh token on each renewal, and the app keeps the newest.
+- The clouds' files are reached through [SyncKit](https://github.com/OlegG90/synckit)'s stores (#439):
+  Dropbox, `GoogleDrive::in_folder` on the `PswManager` folder, OneDrive. A file is found by its name in
+  the app's folder (a database linked before by a Drive or OneDrive id keeps its link, by its name; a
+  file renamed in the cloud is then not found, and the next sync uploads the database again under the
+  name it was linked by, as a new file beside it). The
+  app still signs in itself, as above; SyncKit's store renews the access token with the refresh token the
+  app keeps, under the same key in the Credential Manager, so nobody signs in again. Each upload is
+  conditional: Dropbox writes only over the revision the last sync saw (`rev`), OneDrive with `If-Match`
+  on the item's `eTag`, Google Drive after checking the file's `headRevisionId` right before the write
+  (Drive has no conditional write, so another device's write in that moment is not caught; Drive keeps the
+  overwritten version in the file's history). A new file is never written over one already there.
 - Google Drive's OAuth client secret (not a secret for installed apps, but not kept in the source either)
   is given at build time as `PSWM_GOOGLE_CLIENT_SECRET`; a build without it offers no Google Drive. While
   the Google app is in testing, Google asks to sign in again every 7 days; the status says so and the
@@ -1024,17 +1035,18 @@ store sets it up too):
   Refused while the local file has changes the remote file lacks — unlocking syncs them first.
 - A LAN folder needs no account; the file in it is picked with the file dialog. It is reached through
   [SyncKit](https://github.com/OlegG90/synckit)'s folder store, the first part of the app's sync to move onto it
-  (SyncKit's spec §10, step 3), as WebDAV is; the clouds and Android's documents keep the app's own code for now. The
+  (SyncKit's spec §10, step 3), as WebDAV and the clouds are; Android's documents keep the app's own code. The
   file is replaced through a temporary file in a `.synckit-tmp` folder beside it (removed again once it is
   empty), and only after its content is checked to be what the last sync left there. A folder that cannot be reached (a share that is offline,
   a drive that is gone) is offline, never empty: it is not made again.
-- **A LAN folder and WebDAV sync through SyncKit's class A** (its spec §6.1): SyncKit makes the decision above
+- **A LAN folder, WebDAV and the clouds sync through SyncKit's class A** (its spec §6.1): SyncKit makes the decision above
   from what it keeps of the last sync in `synckit.json` in the data folder (the remote file's hash and the
   working copy's), and the KeePass merge, the key handling and the `.remote.bak` stay the app's, as its hooks.
   A remote file that changed is read with the unlocked database's keys; while the database is locked it waits
   for the unlock, and is not downloaded again meanwhile. One no key here opens, or that cannot be opened, is
   refused: SyncKit keeps why, and does not download it again while the store names it by the same strong
-  `ETag`, until it changes, a key is given or the person asks to sync now. A download the database saves
+  revision (a WebDAV `ETag`, Dropbox's `rev`, OneDrive's `eTag`, Drive's `headRevisionId`),
+  until it changes, a key is given or the person asks to sync now. A download the database saves
   otherwise (on a newer key) goes up in the same sync. One engine runs per data folder, shared by the window
   and the background upload, so two syncs of one database never overlap. A database linked before this kept
   its link: the first sync through SyncKit takes the side that changed since the app's last sync, and merges

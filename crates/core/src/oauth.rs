@@ -1,6 +1,7 @@
 //! Signing in to a cloud store: OAuth 2 with PKCE in the system browser, the
 //! answer coming back to this app on a loopback address. The refresh token is
-//! kept in the device's secret store ([crate::secrets]), the access token only in memory.
+//! kept in the device's secret store ([crate::secrets]); SyncKit's store for the
+//! cloud ([crate::clouds]) renews the access token with it.
 
 use crate::dbfile::hex;
 use crate::remote::RemoteError;
@@ -11,13 +12,13 @@ use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 use url::Url;
 use zeroize::Zeroizing;
 
 /// Registered with the stores, so the port is fixed.
-const PORT: u16 = 53134;
+pub(crate) const PORT: u16 = 53134;
 const SIGN_IN_WAIT: Duration = Duration::from_secs(300);
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// The most of a request line read on the loopback address. A store's answer
@@ -33,17 +34,14 @@ const REQUEST_WAIT: Duration = Duration::from_secs(5);
 /// Set to give up waiting for the browser.
 static CANCEL: AtomicBool = AtomicBool::new(false);
 
-/// An access token and when it runs out.
-pub type Access = Mutex<Option<(Zeroizing<String>, Instant)>>;
-
 /// One client for every request to the stores, so connections are reused.
-pub fn agent() -> &'static ureq::Agent {
+fn agent() -> &'static ureq::Agent {
     static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| crate::icons::http_agent(TIMEOUT, false));
     &AGENT
 }
 
 /// Too many requests, or trouble at the store: worth trying again later.
-pub fn is_temporary(status: u16) -> bool {
+fn is_temporary(status: u16) -> bool {
     status == 429 || status >= 500
 }
 
@@ -64,7 +62,6 @@ pub struct Provider {
     pub extra: &'static [(&'static str, &'static str)],
     /// The refresh token's name in the secret store.
     pub credential: &'static str,
-    pub access: &'static Access,
 }
 
 /// A sign-in waiting for the browser to come back ([Provider::start]).
@@ -76,10 +73,10 @@ pub struct Pending {
     state: String,
 }
 
+/// What the token endpoint answers a sign-in with: the lasting token is all
+/// the app keeps.
 #[derive(Deserialize)]
 struct Tokens {
-    access_token: String,
-    expires_in: u64,
     refresh_token: Option<String>,
 }
 
@@ -93,7 +90,7 @@ impl Provider {
     }
 
     /// A request that did not get an answer: offline, or the store unreachable.
-    pub fn transport(&self, e: ureq::Error) -> RemoteError {
+    fn transport(&self, e: ureq::Error) -> RemoteError {
         RemoteError::Offline(format!("Cannot reach {}: {e}", self.name))
     }
 
@@ -146,18 +143,14 @@ impl Provider {
         let mut tokens = self.request_tokens(&form).map_err(|e| e.message())?;
         let refresh = Zeroizing::new(tokens.refresh_token.take().ok_or_else(|| format!("{} gave no lasting sign-in", self.name))?);
         secrets::write(self.credential, &refresh)?;
-        self.remember(tokens);
+        // The store kept for an earlier account must not go on with its token.
+        crate::clouds::forget(self.credential);
         Ok(())
     }
 
     pub fn sign_out(&self) {
         secrets::delete(self.credential);
-        self.forget_access();
-    }
-
-    /// Drops the access token, so the next request gets a new one.
-    pub fn forget_access(&self) {
-        *self.access.lock().unwrap() = None;
+        crate::clouds::forget(self.credential);
     }
 
     fn client_id(&self) -> Result<&'static str, String> {
@@ -187,35 +180,6 @@ impl Provider {
             _ if is_temporary(status) => Err(RemoteError::Offline(format!("{} is busy ({status}); trying again later", self.name))),
             _ => Err(RemoteError::Failed(format!("{} sign-in failed ({status})", self.name))),
         }
-    }
-
-    /// Keeps the access token in memory, and returns it.
-    fn remember(&self, tokens: Tokens) -> Zeroizing<String> {
-        // A minute early, so a token never runs out mid-request.
-        let until = Instant::now() + Duration::from_secs(tokens.expires_in.saturating_sub(60));
-        let token = Zeroizing::new(tokens.access_token);
-        *self.access.lock().unwrap() = Some((token.clone(), until));
-        token
-    }
-
-    /// A valid access token: the one in memory, or a new one from the refresh token.
-    pub fn access_token(&self) -> Result<Zeroizing<String>, RemoteError> {
-        if let Some((token, until)) = &*self.access.lock().unwrap() {
-            if Instant::now() < *until {
-                return Ok(token.clone());
-            }
-        }
-        let refresh = secrets::read(self.credential).ok_or_else(|| RemoteError::SignIn(self.sign_in_again()))?;
-        let mut tokens = self.request_tokens(&[("grant_type", "refresh_token"), ("refresh_token", refresh.as_str())])?;
-        // Some stores (Microsoft) hand out a new refresh token each time: keep
-        // it, unless the account was signed out meanwhile. Failing to store it
-        // costs nothing now: the old one still works for a while.
-        if let Some(rotated) = tokens.refresh_token.take().map(Zeroizing::new) {
-            if *rotated != *refresh && secrets::read(self.credential).is_some() {
-                let _ = secrets::write(self.credential, &rotated);
-            }
-        }
-        Ok(self.remember(tokens))
     }
 }
 
@@ -334,7 +298,6 @@ fn answer(mut stream: TcpStream, provider: &Provider, state: &str) -> Option<Res
 mod tests {
     use super::*;
 
-    static TEST_ACCESS: Access = Mutex::new(None);
     const TEST: Provider = Provider {
         name: "Test",
         authorize_url: "https://example.com/authorize",
@@ -345,7 +308,6 @@ mod tests {
         client_secret: None,
         extra: &[],
         credential: "test",
-        access: &TEST_ACCESS,
     };
 
     #[test]
