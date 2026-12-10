@@ -983,7 +983,8 @@ working copy has changed since that sync.
   OneDrive — `Files.ReadWrite.AppFolder`, its app folder (`Apps/PswManager`, named after the app's
   registration), for personal Microsoft accounts. A file is downloaded from the short-lived address
   OneDrive gives for it, so the access token is never sent to another host; Microsoft hands out a new
-  refresh token on each renewal, and the app keeps the newest.
+  refresh token on each renewal, and the app keeps the newest, unless the account was signed out of
+  or signed in to again while the renewal ran.
 - The clouds' files are reached through [SyncKit](https://github.com/OlegG90/synckit)'s stores (#439):
   Dropbox, `GoogleDrive::in_folder` on the `PswManager` folder, OneDrive. A file is found by its name in
   the app's folder (a database linked before by a Drive or OneDrive id keeps its link, by its name; a
