@@ -852,17 +852,13 @@ pub fn keep_newer(theirs: &mut Database, ours: &Database) -> Vec<EntryId> {
         let binned = is_binned(ours, &e);
         // What to write: our content if it is newer, their content otherwise;
         // our place if the move is newer, their place otherwise.
-        let (data, to_bin, our_content) = match theirs.entry(id) {
+        let (data, to_bin, took) = match theirs.entry(id) {
             Some(t) => {
                 let (ours_at, theirs_at) = (&e.times, &t.times);
                 let newer_content = ours_at.last_modification > theirs_at.last_modification;
-                let our_place = if binned {
-                    ours_at.location_changed > theirs_at.location_changed
-                        && ours_at.location_changed > theirs_at.last_modification
-                } else {
-                    let restored = is_binned(theirs, &t) && ours_at.last_modification > theirs_at.location_changed;
-                    ours_at.location_changed > theirs_at.location_changed || restored
-                };
+                let moved = ours_at.location_changed > theirs_at.location_changed;
+                let restored = !binned && is_binned(theirs, &t) && ours_at.last_modification > theirs_at.location_changed;
+                let our_place = if binned { moved && ours_at.location_changed > theirs_at.last_modification } else { moved || restored };
                 if !newer_content && !our_place {
                     continue;
                 }
@@ -871,14 +867,20 @@ pub fn keep_newer(theirs: &mut Database, ours: &Database) -> Vec<EntryId> {
                 if our_place && !binned {
                     data.group = path_of(ours, e.parent().id());
                 }
-                (data, our_place && binned, newer_content)
+                // Restored by our later edit, the entry leaves the bin when that edit was made.
+                let moved_at = match (our_place, moved) {
+                    (false, _) => None,
+                    (true, true) => Some(ours_at.location_changed),
+                    (true, false) => Some(ours_at.last_modification),
+                };
+                (data, our_place && binned, Took::Newer { content: newer_content, moved_at })
             }
             None => {
                 let deleted_after = theirs.deleted_objects.get(&id.uuid()).is_some_and(|at| at.is_none() || *at >= e.times.last_modification);
                 if deleted_after || binned {
                     continue;
                 }
-                (read(&e, path_of(ours, e.parent().id())), false, true)
+                (read(&e, path_of(ours, e.parent().id())), false, Took::New)
             }
         };
         let before = theirs.entry(id).map(|t| (*t).clone());
@@ -889,20 +891,57 @@ pub fn keep_newer(theirs: &mut Database, ours: &Database) -> Vec<EntryId> {
         // changes the fields, not the tags alone (a history already at its
         // limit keeps its length, so the length cannot tell).
         let filed = before.as_ref().is_some_and(|b| theirs.entry(id).is_some_and(|t| t.fields != b.fields));
-        if our_content && take_attachments(theirs, &e) {
+        if took.content() && take_attachments(theirs, &e) {
             // Their version goes to history, unless changing the fields already put it there.
             if let Some(before) = before.clone().filter(|_| !filed) {
                 file_in_history(theirs, id, before);
                 trim_history(theirs, id);
             }
         }
-        if theirs.entry(id).map(|t| (*t).clone()) != before {
-            kept.push(id);
+        if theirs.entry(id).map(|t| (*t).clone()) == before {
+            continue;
         }
+        keep_times(theirs, id, &e.times, took);
+        kept.push(id);
     }
     kept.extend(keep_deletions(theirs, ours));
     keep_templates_group(theirs, ours);
     kept
+}
+
+/// What [keep_newer] took of an entry from `ours`.
+enum Took {
+    /// The whole entry, which `theirs` lacked.
+    New,
+    /// Our content when `content`; our place, reached at `moved_at`, when that is set.
+    Newer { content: bool, moved_at: Option<Option<NaiveDateTime>> },
+}
+
+impl Took {
+    /// True when our content was taken.
+    fn content(&self) -> bool {
+        matches!(self, Took::New | Took::Newer { content: true, .. })
+    }
+}
+
+/// Gives an entry [keep_newer] took from `ours` the times of what it took
+/// (`ours`: the entry's times there), not those of the edit that took it:
+/// stamped now, it would look newer than an edit made elsewhere before the
+/// merge and win over it the next time, and an entry new there would no
+/// longer say when it was made.
+fn keep_times(theirs: &mut Database, id: EntryId, ours: &Times, took: Took) {
+    let Some(mut entry) = theirs.entry_mut(id) else { return };
+    match took {
+        Took::New => entry.times = ours.clone(),
+        Took::Newer { content, moved_at } => {
+            if content {
+                entry.times.last_modification = ours.last_modification;
+            }
+            if let Some(at) = moved_at {
+                entry.times.location_changed = at;
+            }
+        }
+    }
 }
 
 /// A templates' group made here (for a template made here) is one there too:
@@ -1553,6 +1592,11 @@ mod tests {
         Ok(to.trim().to_string())
     }
 
+    /// `seconds` after the epoch, as an entry's time.
+    fn at(seconds: i64) -> Option<NaiveDateTime> {
+        Some(Times::epoch() + chrono::Duration::seconds(seconds))
+    }
+
     fn history_len(db: &Database, id: EntryId) -> usize {
         history_count(&db.entry(id).unwrap())
     }
@@ -2049,6 +2093,95 @@ mod tests {
         assert!(theirs.entry(removed).is_none());
         // Nothing newer the second time.
         assert!(keep_newer(&mut theirs, &ours).is_empty());
+    }
+
+    #[test]
+    fn keep_newer_takes_an_entry_with_its_own_times() {
+        let mut theirs = Database::new();
+        let edited = apply(&mut theirs, None, &data("edited"), &HashSet::new()).unwrap();
+        let moved = apply(&mut theirs, None, &data("moved"), &HashSet::new()).unwrap();
+        let binned = apply(&mut theirs, None, &data("binned"), &HashSet::new()).unwrap();
+        for id in [edited, moved, binned] {
+            let times = &mut theirs.entry_mut(id).unwrap().times;
+            (times.last_modification, times.location_changed) = (at(10), at(10));
+        }
+        let mut ours = theirs.clone();
+        let created = apply(&mut ours, None, &data("new here"), &HashSet::new()).unwrap();
+        apply(&mut ours, Some(edited), &with("edited", |d| d.password = "newer".into()), &HashSet::new()).unwrap();
+        apply(&mut ours, Some(moved), &with("moved", |d| d.group = vec!["Work".into()]), &HashSet::new()).unwrap();
+        recycle(&mut ours, binned).unwrap();
+        // Made and changed here well before the merge.
+        {
+            let times = &mut ours.entry_mut(created).unwrap().times;
+            (times.creation, times.last_modification, times.last_access, times.location_changed) = (at(20), at(21), at(22), at(20));
+        }
+        ours.entry_mut(edited).unwrap().times.last_modification = at(30);
+        ours.entry_mut(moved).unwrap().times.location_changed = at(40);
+        ours.entry_mut(binned).unwrap().times.location_changed = at(50);
+
+        assert_eq!(keep_newer(&mut theirs, &ours).len(), 4);
+        assert_eq!(theirs.entry(created).unwrap().times, ours.entry(created).unwrap().times);
+        assert_eq!(theirs.entry(edited).unwrap().times.last_modification, at(30));
+        assert_eq!(theirs.entry(moved).unwrap().times.location_changed, at(40));
+        assert_eq!(theirs.entry(binned).unwrap().times.location_changed, at(50));
+        // Their content stays theirs where only the place was taken.
+        assert_eq!(theirs.entry(moved).unwrap().times.last_modification, at(10));
+        // Taken once: the same copy again changes nothing.
+        assert!(keep_newer(&mut theirs, &ours).is_empty());
+    }
+
+    #[test]
+    fn an_entry_restored_by_a_later_edit_leaves_the_bin_when_edited() {
+        let mut theirs = Database::new();
+        let id = apply(&mut theirs, None, &data("kept"), &HashSet::new()).unwrap();
+        let times = &mut theirs.entry_mut(id).unwrap().times;
+        (times.last_modification, times.location_changed) = (at(10), at(10));
+        let mut ours = theirs.clone();
+        // Binned there at 50, edited here at 60.
+        recycle(&mut theirs, id).unwrap();
+        theirs.entry_mut(id).unwrap().times.location_changed = at(50);
+        apply(&mut ours, Some(id), &with("kept", |d| d.password = "edited".into()), &HashSet::new()).unwrap();
+        ours.entry_mut(id).unwrap().times.last_modification = at(60);
+
+        keep_newer(&mut theirs, &ours);
+        assert!(!is_binned(&theirs, &theirs.entry(id).unwrap()));
+        // Later than the move to the bin, which KeePass and KeePassXC compare.
+        assert_eq!(theirs.entry(id).unwrap().times.location_changed, at(60));
+        assert_eq!(theirs.entry(id).unwrap().times.last_modification, at(60));
+    }
+
+    #[test]
+    fn a_newer_file_alone_keeps_the_time_it_was_attached() {
+        let mut theirs = Database::new();
+        let id = apply(&mut theirs, None, &data("a"), &HashSet::new()).unwrap();
+        theirs.entry_mut(id).unwrap().times.last_modification = at(10);
+        let mut ours = theirs.clone();
+        attach(&mut ours, id, "new.txt", b"new", &HashSet::new()).unwrap();
+        ours.entry_mut(id).unwrap().times.last_modification = at(20);
+
+        keep_newer(&mut theirs, &ours);
+        assert_eq!(files(&theirs, id), [("new.txt".to_string(), b"new".to_vec())]);
+        assert_eq!(theirs.entry(id).unwrap().times.last_modification, at(20));
+    }
+
+    #[test]
+    fn a_merged_copy_does_not_win_over_an_edit_made_before_the_merge() {
+        let mut base = Database::new();
+        let id = apply(&mut base, None, &data("shared"), &HashSet::new()).unwrap();
+        base.entry_mut(id).unwrap().times.last_modification = at(10);
+        // Changed here at 20, and on a third device at 30; this device's copy
+        // is merged into a second one before the third syncs.
+        let mut here = base.clone();
+        apply(&mut here, Some(id), &with("shared", |d| d.password = "here".into()), &HashSet::new()).unwrap();
+        here.entry_mut(id).unwrap().times.last_modification = at(20);
+        let mut third = base.clone();
+        apply(&mut third, Some(id), &with("shared", |d| d.password = "third".into()), &HashSet::new()).unwrap();
+        third.entry_mut(id).unwrap().times.last_modification = at(30);
+        let mut merged = base.clone();
+        keep_newer(&mut merged, &here);
+        // The third device's later edit wins over the merged one.
+        keep_newer(&mut third, &merged);
+        assert_eq!(third.entry(id).unwrap().get_password(), Some("third"));
     }
 
     #[test]
