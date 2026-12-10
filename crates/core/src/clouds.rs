@@ -5,6 +5,7 @@
 //! SyncKit's login reads the refresh token the app keeps, under the same
 //! credential key, so nobody signs in again.
 
+use crate::dbfile::hash_hex;
 use crate::oauth::{Provider, PORT};
 use crate::remote::{database_names, remote_error, revision_of, revision_text, Cloud, FileStore, Remote, RemoteError};
 use crate::secrets;
@@ -15,23 +16,35 @@ use synckit::{CloudSetup, Kind, Network, Platform, Precondition, Redirect, Secre
 /// SyncKit's platform: the logins are in the app's secret store. SyncKit
 /// opens no browser, as the app signs in itself, and it does not ask about
 /// the network.
-struct Secrets;
+#[derive(Default)]
+struct Secrets {
+    /// The hash of the login last read under each key: the one a renewal
+    /// started from.
+    read: Mutex<HashMap<String, String>>,
+}
 
 impl Platform for Secrets {
     fn credential_get(&self, key: &str) -> Option<Secret> {
-        secrets::read(key).map(|secret| Secret::new(secret.as_str()))
+        let secret = secrets::read(key)?;
+        self.read.lock().unwrap().insert(key.to_string(), hash_hex(secret.as_bytes()));
+        Some(Secret::new(secret.as_str()))
     }
 
     /// SyncKit writes a login only to keep the newer refresh token a renewal
     /// hands out (Microsoft's do every time); the app signs in itself. A
-    /// renewal that ends after the account was signed out must not keep the
-    /// login again, so only a login still kept is replaced.
-    // SYNCKIT-CANDIDATE: a rotated refresh token kept only while the login is.
+    /// renewal that ends after the account was signed out, or signed in to
+    /// again, must not bring back the login it renewed, so it replaces only
+    /// the login it started from.
+    // SYNCKIT-CANDIDATE: a rotated refresh token kept only while the login it renewed is (synckit#55).
     fn credential_set(&self, key: &str, value: &Secret) -> Result<(), String> {
-        if secrets::read(key).is_none() {
+        let mut read = self.read.lock().unwrap();
+        let kept = secrets::read(key).map(|secret| hash_hex(secret.as_bytes()));
+        if !renews_kept(kept.as_deref(), read.get(key).map(String::as_str)) {
             return Ok(());
         }
-        secrets::write(key, value.expose())
+        secrets::write(key, value.expose())?;
+        read.insert(key.to_string(), hash_hex(value.expose().as_bytes()));
+        Ok(())
     }
 
     fn credential_delete(&self, key: &str) {
@@ -45,6 +58,12 @@ impl Platform for Secrets {
     fn open_browser(&self, _: &str) -> Result<(), String> {
         Err("The app signs in to the clouds itself".into())
     }
+}
+
+/// Whether a renewal that started from the login hashed `renewed` may replace
+/// the one hashed `kept` now: only while it is still that login.
+fn renews_kept(kept: Option<&str>, renewed: Option<&str>) -> bool {
+    kept.is_some() && kept == renewed
 }
 
 /// The stores open now, by their login's credential key: each keeps its
@@ -67,7 +86,7 @@ fn store(cloud: Cloud) -> Arc<dyn Store> {
 }
 
 fn open(cloud: Cloud, provider: &'static Provider) -> Arc<dyn Store> {
-    let platform: Arc<dyn Platform> = Arc::new(Secrets);
+    let platform: Arc<dyn Platform> = Arc::new(Secrets::default());
     // The redirect is the app's, as it signs in itself; SyncKit only renews
     // the access token, which needs the client alone.
     let setup = CloudSetup {
@@ -152,6 +171,16 @@ mod tests {
         let never = failed(Cloud::Dropbox, StoreError::new(Kind::NotConnected, "Dropbox is not connected."));
         assert_eq!(never, RemoteError::SignIn("Sign in to Dropbox again".into()));
         assert_eq!(failed(Cloud::Google, StoreError::new(Kind::Changed, "moved")), RemoteError::Changed);
+    }
+
+    #[test]
+    fn a_renewal_keeps_its_new_token_only_over_the_login_it_renewed() {
+        assert!(renews_kept(Some("a"), Some("a")));
+        // Signed out meanwhile.
+        assert!(!renews_kept(None, Some("a")));
+        // Signed in again meanwhile, maybe to another account.
+        assert!(!renews_kept(Some("b"), Some("a")));
+        assert!(!renews_kept(Some("a"), None));
     }
 
     #[test]
