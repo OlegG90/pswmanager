@@ -52,7 +52,7 @@ pub struct FileStore {
     /// The file's path in the store.
     pub path: String,
     /// The store's failure as the app says it.
-    pub error: Box<dyn Fn(StoreError) -> RemoteError>,
+    pub error: fn(StoreError) -> RemoteError,
 }
 
 /// Which store a database is synced with, as the state file keeps it.
@@ -517,7 +517,7 @@ impl Remote for Folder {
 
     fn file_store(&self) -> Result<Option<FileStore>, RemoteError> {
         let (store, path) = self.store()?;
-        Ok(Some(FileStore { store: Arc::new(store), path, error: Box::new(remote_error) }))
+        Ok(Some(FileStore { store: Arc::new(store), path, error: remote_error }))
     }
 }
 
@@ -544,6 +544,14 @@ pub(crate) fn revision_of(text: &str) -> Revision {
 /// A SyncKit store failure as the app's. Whatever the disk or the share
 /// answers (a share dropped mid-read, a full drive) is offline, as it always
 /// was for a folder: it may pass, and the sync tries again.
+/// The database files among a store folder's entries, by name, sorted as
+/// people read them.
+pub(crate) fn database_names(entries: Vec<synckit::Entry>) -> Vec<String> {
+    let mut names: Vec<String> = entries.into_iter().map(|e| e.name).filter(|n| n.to_lowercase().ends_with(".kdbx")).collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names
+}
+
 pub(crate) fn remote_error(e: StoreError) -> RemoteError {
     match e.kind {
         Kind::Changed => RemoteError::Changed,

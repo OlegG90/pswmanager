@@ -6,7 +6,7 @@
 //! credential key, so nobody signs in again.
 
 use crate::oauth::{Provider, PORT};
-use crate::remote::{remote_error, revision_of, revision_text, Cloud, FileStore, Remote, RemoteError};
+use crate::remote::{database_names, remote_error, revision_of, revision_text, Cloud, FileStore, Remote, RemoteError};
 use crate::secrets;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -100,10 +100,7 @@ fn failed(cloud: Cloud, e: StoreError) -> RemoteError {
 
 /// The database files in the cloud's app folder, by name.
 pub fn list_databases(cloud: Cloud) -> Result<Vec<String>, RemoteError> {
-    let entries = store(cloud).list("").map_err(|e| failed(cloud, e))?;
-    let mut names: Vec<String> = entries.into_iter().map(|e| e.name).filter(|n| n.to_lowercase().ends_with(".kdbx")).collect();
-    names.sort_by_key(|n| n.to_lowercase());
-    Ok(names)
+    Ok(database_names(store(cloud).list("").map_err(|e| failed(cloud, e))?))
 }
 
 /// A database file in a cloud's app folder, by its name there.
@@ -133,8 +130,14 @@ impl Remote for InCloud {
     }
 
     fn file_store(&self) -> Result<Option<FileStore>, RemoteError> {
-        let cloud = self.cloud;
-        Ok(Some(FileStore { store: store(cloud), path: self.name.clone(), error: Box::new(move |e| failed(cloud, e)) }))
+        // The sync takes a plain function, so each cloud has its own.
+        let error: fn(StoreError) -> RemoteError = match self.cloud {
+            Cloud::Dropbox => |e| failed(Cloud::Dropbox, e),
+            Cloud::Google => |e| failed(Cloud::Google, e),
+            Cloud::OneDrive => |e| failed(Cloud::OneDrive, e),
+            Cloud::WebDav => unreachable!("a WebDAV server is not a cloud store"),
+        };
+        Ok(Some(FileStore { store: store(self.cloud), path: self.name.clone(), error }))
     }
 }
 

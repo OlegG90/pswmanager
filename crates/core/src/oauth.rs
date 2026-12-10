@@ -35,13 +35,13 @@ const REQUEST_WAIT: Duration = Duration::from_secs(5);
 static CANCEL: AtomicBool = AtomicBool::new(false);
 
 /// One client for every request to the stores, so connections are reused.
-pub fn agent() -> &'static ureq::Agent {
+fn agent() -> &'static ureq::Agent {
     static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| crate::icons::http_agent(TIMEOUT, false));
     &AGENT
 }
 
 /// Too many requests, or trouble at the store: worth trying again later.
-pub fn is_temporary(status: u16) -> bool {
+fn is_temporary(status: u16) -> bool {
     status == 429 || status >= 500
 }
 
@@ -90,7 +90,7 @@ impl Provider {
     }
 
     /// A request that did not get an answer: offline, or the store unreachable.
-    pub fn transport(&self, e: ureq::Error) -> RemoteError {
+    fn transport(&self, e: ureq::Error) -> RemoteError {
         RemoteError::Offline(format!("Cannot reach {}: {e}", self.name))
     }
 

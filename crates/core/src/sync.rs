@@ -842,7 +842,7 @@ mod tests {
             let reads = std::sync::Arc::new(AtomicUsize::new(0));
             let folder = synckit::Folder::new(setup.remote.path.parent().unwrap()).unwrap();
             let store = std::sync::Arc::new(Tagged(folder, reads.clone()));
-            (crate::remote::FileStore { store, path: "base.kdbx".into(), error: Box::new(crate::remote::remote_error) }, reads)
+            (crate::remote::FileStore { store, path: "base.kdbx".into(), error: crate::remote::remote_error }, reads)
         }
     }
 
