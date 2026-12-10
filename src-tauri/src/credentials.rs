@@ -5,9 +5,15 @@
 
 use std::ptr;
 use windows_sys::Win32::Security::Credentials::{
-    CredDeleteW, CredEnumerateW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
+    CredDeleteW, CredEnumerateW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST, CRED_PERSIST_LOCAL_MACHINE, CRED_PERSIST_SESSION,
+    CRED_TYPE_GENERIC,
 };
 use zeroize::Zeroizing;
+
+/// How long a secret is kept: across sign-ins for the app; for the tests,
+/// until the Windows user signs out, so a test run killed before it cleans up
+/// (a timeout, Ctrl+C) leaves nothing behind for good.
+const PERSIST: CRED_PERSIST = if cfg!(test) { CRED_PERSIST_SESSION } else { CRED_PERSIST_LOCAL_MACHINE };
 
 /// `pswmanager:<name>`, as the Credential Manager lists it.
 fn target(name: &str) -> Vec<u16> {
@@ -22,7 +28,7 @@ pub fn write(name: &str, secret: &str) -> Result<(), String> {
         TargetName: target.as_mut_ptr(),
         CredentialBlobSize: blob.len() as u32,
         CredentialBlob: blob.as_mut_ptr(),
-        Persist: CRED_PERSIST_LOCAL_MACHINE,
+        Persist: PERSIST,
         ..Default::default()
     };
     // SAFETY: every pointer in `credential` points into buffers alive for the call.
