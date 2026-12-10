@@ -937,10 +937,11 @@ working copy has changed since that sync.
 - **Merge** follows KeePass's rules: entries and groups are matched by UUID; for each, the version with the
   newer `LastModificationTime` wins and the other goes into its history (histories are joined); moves
   follow `LocationChanged`; an entry deleted on one side (`DeletedObjects`, or moved to the recycle bin)
-  stays deleted unless the other side changed it later; new entries from both sides are kept. A version
-  taken from the other side keeps its own times (a new entry all of them, a newer one its
-  `LastModificationTime`, a move its `LocationChanged`), not the merge's: stamped with the merge's time, it
-  would win over an edit made elsewhere before the merge, and an entry would lose when it was made. The window
+  stays deleted unless the other side changed it later; new entries from both sides are kept. An entry
+  taken from the other side keeps its own times, not the merge's: a new one all of them, a newer one its
+  `LastModificationTime`, a moved one its `LocationChanged` (one a later edit brings back from the recycle
+  bin: that edit's time). Stamped with the merge's time, it would win over an edit made elsewhere before
+  the merge, and a new entry would no longer say when it was created. The window
   lists the entries that were merged. The remote file as it was before is kept as `<name>.kdbx.remote.bak`
   beside the database's file (the clouds also keep their own version history).
 - **Upload is conditional:** it succeeds only if the remote file is still at the revision the decision was
