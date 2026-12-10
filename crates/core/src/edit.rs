@@ -852,7 +852,7 @@ pub fn keep_newer(theirs: &mut Database, ours: &Database) -> Vec<EntryId> {
         let binned = is_binned(ours, &e);
         // What to write: our content if it is newer, their content otherwise;
         // our place if the move is newer, their place otherwise.
-        let (data, to_bin, our_content, took) = match theirs.entry(id) {
+        let (data, to_bin, took) = match theirs.entry(id) {
             Some(t) => {
                 let (ours_at, theirs_at) = (&e.times, &t.times);
                 let newer_content = ours_at.last_modification > theirs_at.last_modification;
@@ -873,14 +873,14 @@ pub fn keep_newer(theirs: &mut Database, ours: &Database) -> Vec<EntryId> {
                     (true, true) => Some(ours_at.location_changed),
                     (true, false) => Some(ours_at.last_modification),
                 };
-                (data, our_place && binned, newer_content, Took::Newer { content: newer_content, moved_at })
+                (data, our_place && binned, Took::Newer { content: newer_content, moved_at })
             }
             None => {
                 let deleted_after = theirs.deleted_objects.get(&id.uuid()).is_some_and(|at| at.is_none() || *at >= e.times.last_modification);
                 if deleted_after || binned {
                     continue;
                 }
-                (read(&e, path_of(ours, e.parent().id())), false, true, Took::New)
+                (read(&e, path_of(ours, e.parent().id())), false, Took::New)
             }
         };
         let before = theirs.entry(id).map(|t| (*t).clone());
@@ -891,7 +891,7 @@ pub fn keep_newer(theirs: &mut Database, ours: &Database) -> Vec<EntryId> {
         // changes the fields, not the tags alone (a history already at its
         // limit keeps its length, so the length cannot tell).
         let filed = before.as_ref().is_some_and(|b| theirs.entry(id).is_some_and(|t| t.fields != b.fields));
-        if our_content && take_attachments(theirs, &e) {
+        if took.content() && take_attachments(theirs, &e) {
             // Their version goes to history, unless changing the fields already put it there.
             if let Some(before) = before.clone().filter(|_| !filed) {
                 file_in_history(theirs, id, before);
@@ -915,6 +915,13 @@ enum Took {
     New,
     /// Our content when `content`; our place, reached at `moved_at`, when that is set.
     Newer { content: bool, moved_at: Option<Option<NaiveDateTime>> },
+}
+
+impl Took {
+    /// True when our content was taken.
+    fn content(&self) -> bool {
+        matches!(self, Took::New | Took::Newer { content: true, .. })
+    }
 }
 
 /// Gives an entry [keep_newer] took from `ours` the times of what it took
@@ -1585,6 +1592,11 @@ mod tests {
         Ok(to.trim().to_string())
     }
 
+    /// `seconds` after the epoch, as an entry's time.
+    fn at(seconds: i64) -> Option<NaiveDateTime> {
+        Some(Times::epoch() + chrono::Duration::seconds(seconds))
+    }
+
     fn history_len(db: &Database, id: EntryId) -> usize {
         history_count(&db.entry(id).unwrap())
     }
@@ -2085,7 +2097,6 @@ mod tests {
 
     #[test]
     fn keep_newer_takes_an_entry_with_its_own_times() {
-        let at = |s: i64| Some(Times::epoch() + chrono::Duration::seconds(s));
         let mut theirs = Database::new();
         let edited = apply(&mut theirs, None, &data("edited"), &HashSet::new()).unwrap();
         let moved = apply(&mut theirs, None, &data("moved"), &HashSet::new()).unwrap();
@@ -2121,7 +2132,6 @@ mod tests {
 
     #[test]
     fn an_entry_restored_by_a_later_edit_leaves_the_bin_when_edited() {
-        let at = |s: i64| Some(Times::epoch() + chrono::Duration::seconds(s));
         let mut theirs = Database::new();
         let id = apply(&mut theirs, None, &data("kept"), &HashSet::new()).unwrap();
         let times = &mut theirs.entry_mut(id).unwrap().times;
@@ -2142,7 +2152,6 @@ mod tests {
 
     #[test]
     fn a_newer_file_alone_keeps_the_time_it_was_attached() {
-        let at = |s: i64| Some(Times::epoch() + chrono::Duration::seconds(s));
         let mut theirs = Database::new();
         let id = apply(&mut theirs, None, &data("a"), &HashSet::new()).unwrap();
         theirs.entry_mut(id).unwrap().times.last_modification = at(10);
@@ -2157,7 +2166,6 @@ mod tests {
 
     #[test]
     fn a_merged_copy_does_not_win_over_an_edit_made_before_the_merge() {
-        let at = |s: i64| Some(Times::epoch() + chrono::Duration::seconds(s));
         let mut base = Database::new();
         let id = apply(&mut base, None, &data("shared"), &HashSet::new()).unwrap();
         base.entry_mut(id).unwrap().times.last_modification = at(10);
