@@ -22,7 +22,15 @@ impl Platform for Secrets {
         secrets::read(key).map(|secret| Secret::new(secret.as_str()))
     }
 
+    /// SyncKit writes a login only to keep the newer refresh token a renewal
+    /// hands out (Microsoft's do every time); the app signs in itself. A
+    /// renewal that ends after the account was signed out must not keep the
+    /// login again, so only a login still kept is replaced.
+    // SYNCKIT-CANDIDATE: a rotated refresh token kept only while the login is.
     fn credential_set(&self, key: &str, value: &Secret) -> Result<(), String> {
+        if secrets::read(key).is_none() {
+            return Ok(());
+        }
         secrets::write(key, value.expose())
     }
 

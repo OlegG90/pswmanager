@@ -226,6 +226,11 @@ fn in_cloud(cloud: Cloud, name: &str) -> clouds::InCloud {
     clouds::InCloud { cloud, name: name.to_string() }
 }
 
+/// A file's path in Dropbox's app folder, which is flat: `/` and its name.
+fn dropbox_path(name: &str) -> String {
+    format!("/{name}")
+}
+
 /// Files a store finds by their names: each one's id is its name.
 fn named(names: Vec<String>) -> Result<Vec<CloudFile>, RemoteError> {
     Ok(names.into_iter().map(|name| CloudFile { id: name.clone(), name }).collect())
@@ -290,15 +295,14 @@ impl modules::StorePlugin for DropboxPlugin {
         true
     }
     fn list(&self) -> Result<Vec<CloudFile>, RemoteError> {
-        Ok(clouds::list_databases(Cloud::Dropbox)?.into_iter().map(|name| CloudFile { id: format!("/{name}"), name }).collect())
+        Ok(clouds::list_databases(Cloud::Dropbox)?.into_iter().map(|name| CloudFile { id: dropbox_path(&name), name }).collect())
     }
     fn create(&self, name: &str, bytes: &[u8]) -> Result<(Location, String), RemoteError> {
         let revision = in_cloud(Cloud::Dropbox, name).upload(bytes, None)?;
-        Ok((Location::Dropbox { path: format!("/{name}") }, revision))
+        Ok((Location::Dropbox { path: dropbox_path(name) }, revision))
     }
     fn open(&self, location: &Location) -> Box<dyn Remote> {
         let Location::Dropbox { path } = location else { unreachable!("the Dropbox plugin opens a Dropbox file") };
-        // The app folder is flat: the path is `/` and the name.
         Box::new(in_cloud(Cloud::Dropbox, path.trim_start_matches('/')))
     }
     fn provider(&self) -> Option<&'static crate::oauth::Provider> {

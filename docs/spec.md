@@ -986,7 +986,9 @@ working copy has changed since that sync.
   refresh token on each renewal, and the app keeps the newest.
 - The clouds' files are reached through [SyncKit](https://github.com/OlegG90/synckit)'s stores (#439):
   Dropbox, `GoogleDrive::in_folder` on the `PswManager` folder, OneDrive. A file is found by its name in
-  the app's folder (a database linked before by a Drive or OneDrive id keeps its link, by its name). The
+  the app's folder (a database linked before by a Drive or OneDrive id keeps its link, by its name; a
+  file renamed in the cloud is then not found, and the next sync uploads the database again under the
+  name it was linked by, as a new file beside it). The
   app still signs in itself, as above; SyncKit's store renews the access token with the refresh token the
   app keeps, under the same key in the Credential Manager, so nobody signs in again. Each upload is
   conditional: Dropbox writes only over the revision the last sync saw (`rev`), OneDrive with `If-Match`
@@ -1043,7 +1045,8 @@ store sets it up too):
   A remote file that changed is read with the unlocked database's keys; while the database is locked it waits
   for the unlock, and is not downloaded again meanwhile. One no key here opens, or that cannot be opened, is
   refused: SyncKit keeps why, and does not download it again while the store names it by the same strong
-  revision (a WebDAV `ETag`, Dropbox's `rev`, OneDrive's `eTag`, Drive's `headRevisionId`), until it changes, a key is given or the person asks to sync now. A download the database saves
+  revision (a WebDAV `ETag`, Dropbox's `rev`, OneDrive's `eTag`, Drive's `headRevisionId`),
+  until it changes, a key is given or the person asks to sync now. A download the database saves
   otherwise (on a newer key) goes up in the same sync. One engine runs per data folder, shared by the window
   and the background upload, so two syncs of one database never overlap. A database linked before this kept
   its link: the first sync through SyncKit takes the side that changed since the app's last sync, and merges

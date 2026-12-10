@@ -6,6 +6,7 @@
 use crate::remote::{remote_error, revision_of, revision_text, FileStore, Remote, RemoteError};
 use crate::secrets;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use synckit::{Kind, Precondition, Secret, Store, WebDavConfig};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -148,7 +149,7 @@ impl Remote for WebDavFile {
     }
 
     fn file_store(&self) -> Result<Option<FileStore>, RemoteError> {
-        Ok(Some(FileStore { store: std::sync::Arc::new(store()?), path: self.name.clone(), error: Box::new(failed) }))
+        Ok(Some(FileStore { store: Arc::new(store()?), path: self.name.clone(), error: Box::new(failed) }))
     }
 }
 

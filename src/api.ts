@@ -73,7 +73,7 @@ export interface WebDavConnection {
   user: string
 }
 
-/** A database file in a cloud store: its id there (a path for Dropbox) and name. */
+/** A database file in a cloud store: its id there (a path for Dropbox, else its name) and name. */
 export interface CloudFile {
   id: string
   name: string
