@@ -35,7 +35,7 @@ impl Platform for Secrets {
     /// renewal that ends after the account was signed out, or signed in to
     /// again, must not bring back the login it renewed, so it replaces only
     /// the login it started from.
-    // SYNCKIT-CANDIDATE: a rotated refresh token kept only while the login it renewed is.
+    // SYNCKIT-CANDIDATE: a rotated refresh token kept only while the login it renewed is (synckit#55).
     fn credential_set(&self, key: &str, value: &Secret) -> Result<(), String> {
         let mut read = self.read.lock().unwrap();
         let kept = secrets::read(key).map(|secret| hash_hex(secret.as_bytes()));
