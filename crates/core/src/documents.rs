@@ -1,12 +1,12 @@
 //! Files the platform reaches by a reference rather than a path (on Android,
 //! a document in a folder or a file the user picked). As a database's remote
 //! file ([DocumentFile]) such a document is synced like any other: the core
-//! works on its own copy, and the sync decides what goes where. The platform
-//! installs its store once at start, as with [crate::secrets].
+//! works on its own copy, and SyncKit's class A decides what goes where.
+//! The platform installs its store once at start, as with [crate::secrets].
 
-use crate::dbfile::hash_hex;
-use crate::remote::{Remote, RemoteError};
-use std::sync::OnceLock;
+use crate::remote::{revision_of, revision_text, FileStore, Remote, RemoteError};
+use std::sync::{Arc, OnceLock};
+use synckit::{Document, DocumentStore as OneFile, Kind, Precondition, Store, StoreError};
 
 pub trait DocumentStore: Send + Sync {
     /// The document's content, or `None` when it is gone.
@@ -31,44 +31,69 @@ fn store() -> Result<&'static dyn DocumentStore, RemoteError> {
     STORE.get().map(|s| s.as_ref()).ok_or_else(|| RemoteError::Failed("This device has no documents".into()))
 }
 
-/// A document as a database's remote file. Its revision is the hash of its
-/// content: Android's modification times and sizes cannot always tell an edit.
-// SYNCKIT-CANDIDATE: a one-file store over a document reached by reference (its spec §4.6), with hash conditions and a read-back after replace (synckit#61).
+/// A document as a database's remote file: SyncKit's store of one file in a
+/// document (its spec §4.6), which the sync goes through like a folder's.
+/// Its revision is the hash of its content, as Android's modification times
+/// and sizes cannot always tell an edit; SyncKit writes it in place (a
+/// document cannot be renamed over) and reads it back.
 pub struct DocumentFile {
     pub uri: String,
+    /// The file's name, as the store and its messages call it.
+    pub name: String,
+}
+
+/// A document through the installed store, as SyncKit reaches it. The
+/// platform tells no kinds of failure apart, so any is a plain failure.
+struct Picked(String);
+
+impl Document for Picked {
+    fn read(&self) -> Result<Vec<u8>, StoreError> {
+        let store = store().map_err(|e| StoreError::other(e.message()))?;
+        store.read(&self.0).map_err(StoreError::other)?.ok_or_else(|| StoreError::not_found("The database file is gone"))
+    }
+
+    fn replace(&self, bytes: &[u8]) -> Result<(), StoreError> {
+        let store = store().map_err(|e| StoreError::other(e.message()))?;
+        store.write(&self.0, bytes).map_err(StoreError::other)
+    }
+}
+
+/// A document's failure as the sync says it: only a write that came second
+/// is told apart.
+fn failed(e: StoreError) -> RemoteError {
+    match e.kind {
+        Kind::Changed => RemoteError::Changed,
+        _ => RemoteError::Failed(e.message),
+    }
 }
 
 impl DocumentFile {
-    fn read(&self) -> Result<Option<Vec<u8>>, RemoteError> {
-        store()?.read(&self.uri).map_err(RemoteError::Failed)
+    fn store(&self) -> OneFile {
+        OneFile::new(Picked(self.uri.clone()), &self.name)
     }
 }
 
 impl Remote for DocumentFile {
     fn revision(&self) -> Result<Option<String>, RemoteError> {
-        Ok(self.read()?.map(|bytes| hash_hex(&bytes)))
+        match self.store().get(&self.name) {
+            Ok((_, revision)) => Ok(Some(revision_text(revision))),
+            Err(e) if e.kind == Kind::NotFound => Ok(None),
+            Err(e) => Err(failed(e)),
+        }
     }
 
     fn download(&self) -> Result<(Vec<u8>, String), RemoteError> {
-        let bytes = self.read()?.ok_or_else(|| RemoteError::Failed("The database file is gone".into()))?;
-        let revision = hash_hex(&bytes);
-        Ok((bytes, revision))
+        let (bytes, revision) = self.store().get(&self.name).map_err(failed)?;
+        Ok((bytes, revision_text(revision)))
     }
 
-    /// Written in place (a document cannot be renamed over) and read back;
-    /// written once more when it did not read back as written.
     fn upload(&self, bytes: &[u8], expected: Option<&str>) -> Result<String, RemoteError> {
-        if self.revision()?.as_deref() != expected {
-            return Err(RemoteError::Changed);
-        }
-        let store = store()?;
-        for _ in 0..2 {
-            store.write(&self.uri, bytes).map_err(RemoteError::Failed)?;
-            if self.read()?.as_deref() == Some(bytes) {
-                return Ok(hash_hex(bytes));
-            }
-        }
-        Err(RemoteError::Failed("The database file did not read back as written".into()))
+        let when = expected.map_or(Precondition::IfAbsent, |text| Precondition::IfMatch(revision_of(text)));
+        self.store().put(&self.name, bytes, when).map(revision_text).map_err(failed)
+    }
+
+    fn file_store(&self) -> Result<Option<FileStore>, RemoteError> {
+        Ok(Some(FileStore { store: Arc::new(self.store()), path: self.name.clone(), error: failed }))
     }
 }
 
@@ -98,7 +123,7 @@ mod tests {
     /// The tests share one store (only the first install counts), so each uses its own documents.
     fn file(uri: &str) -> DocumentFile {
         install(Box::new(Memory::default()));
-        DocumentFile { uri: uri.into() }
+        DocumentFile { uri: uri.into(), name: "base.kdbx".into() }
     }
 
     #[test]
@@ -125,5 +150,84 @@ mod tests {
         let doc = file("mem:gone");
         assert_eq!(doc.revision(), Ok(None));
         assert!(matches!(doc.download(), Err(RemoteError::Failed(_))));
+    }
+
+    /// A database synced with a document holding the fixture, unlocked, and
+    /// a way to change the document as another device would.
+    struct Synced {
+        _dir: tempfile::TempDir,
+        store: crate::store::Store,
+        session: crate::session::Session,
+        doc: DocumentFile,
+    }
+
+    fn synced(uri: &str) -> Synced {
+        use crate::remote::Location;
+        let doc = file(uri);
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sic2kdbx.kdbx");
+        doc.upload(&std::fs::read(fixture).unwrap(), None).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::load(dir.path().join("pswm.json"));
+        let location = Location::Document { uri: uri.into(), name: doc.name.clone() };
+        crate::sync::start(&store, location, dir.path().join("base.kdbx")).unwrap();
+        let session = crate::session::Session::default();
+        let working = store.read(|s| s.current.clone()).unwrap();
+        session.set(Some(crate::vault::Vault::open(&working, Some("test"), None).unwrap()));
+        Synced { _dir: dir, store, session, doc }
+    }
+
+    impl Synced {
+        fn sync(&self) -> Result<crate::sync::Outcome, crate::sync::SyncError> {
+            crate::sync::sync(&self.doc, &self.store, &self.session)
+        }
+
+        /// Another device adds an entry to the document.
+        fn add_there(&self, title: &str) {
+            let key = || keepass::DatabaseKey::new().with_password("test");
+            let mut db = keepass::Database::open(&mut &read(&self.doc.uri).unwrap().unwrap()[..], key()).unwrap();
+            db.root_mut().add_entry().set_unprotected(keepass::db::fields::TITLE, title);
+            db.config.version = keepass::config::DatabaseVersion::KDB4(1);
+            let mut bytes = Vec::new();
+            db.save(&mut bytes, key()).unwrap();
+            store().unwrap().write(&self.doc.uri, &bytes).unwrap();
+        }
+
+        fn add_here(&self, title: &str) {
+            let mut data = crate::edit::EntryData::default();
+            data.title = title.into();
+            self.session.with_mut(|v| v.save_entry(None, None, &data, false, &[]).map(|_| ())).unwrap();
+        }
+
+        fn titles_there(&self) -> Vec<String> {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("there.kdbx");
+            std::fs::write(&path, read(&self.doc.uri).unwrap().unwrap()).unwrap();
+            let vault = crate::vault::Vault::open(&path, Some("test"), None).unwrap();
+            vault.listing().entries.into_iter().map(|e| e.title).collect()
+        }
+    }
+
+    #[test]
+    fn a_document_synced_before_class_a_takes_a_change_there_without_a_merge() {
+        // The app's own sync state, as a database linked with a document
+        // before SyncKit kept anything of it.
+        let s = synced("mem:before");
+        s.add_there("Added on the PC");
+        assert!(matches!(s.sync(), Ok(crate::sync::Outcome::Downloaded(_))));
+        assert_eq!(s.sync(), Ok(crate::sync::Outcome::UpToDate));
+    }
+
+    #[test]
+    fn changes_on_both_sides_of_a_document_are_merged_and_written_back() {
+        // Before its first sync through class A, so the link merges.
+        let s = synced("mem:both");
+        s.add_here("Added on the phone");
+        s.add_there("Added on the PC");
+        assert!(matches!(s.sync(), Ok(crate::sync::Outcome::Merged(_))));
+        // Through SyncKit's class A, which keeps what it saw beside the state.
+        assert!(s.store.dir().join("synckit.json").exists());
+        let there = s.titles_there();
+        assert!(there.contains(&"Added on the phone".to_string()) && there.contains(&"Added on the PC".to_string()));
+        assert_eq!(s.sync(), Ok(crate::sync::Outcome::UpToDate));
     }
 }

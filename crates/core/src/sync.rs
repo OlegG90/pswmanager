@@ -1,9 +1,8 @@
 //! Keeping the working copy and the remote file in step. At each sync the app
 //! compares both with where the last sync left them: an unchanged side takes
-//! the other's file, and when both changed they are merged. A folder, a
-//! WebDAV server and the clouds go through SyncKit's class A
-//! ([crate::file_sync]), which decides the same way; a document on Android
-//! still through [attempt] here.
+//! the other's file, and when both changed they are merged. Every store goes
+//! through SyncKit's class A ([crate::file_sync]), which decides the same
+//! way; no store reaches [attempt] here any more.
 
 use crate::dbfile::{hash_hex, same_file, sibling, OpenError, BAK, REMOTE_BAK};
 use crate::encryption::{check_header, TOO_COSTLY};

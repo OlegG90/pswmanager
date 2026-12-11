@@ -95,8 +95,11 @@ path, as a LAN folder's file is on Windows (through SyncKit's folder store, as t
   edit), so a change made elsewhere — Keepass2Android, Syncthing, another app — is seen at the next sync.
 - It syncs at the moments in *Synchronisation* below: unlock, coming to the front, after a change, going
   to the background, and pull-down. No network is needed, so it is always "online".
-- An upload writes the document in place (mode `wt`) and reads it back, once more when it did not read
-  back as written; it never writes over a change it has not merged (the revision is checked first).
+- It syncs through SyncKit's class A, as a LAN folder does on Windows, over SyncKit's store of one file in
+  a document (its spec §4.6, synckit#61): the app hands it reading and replacing the document, SyncKit does the
+  rest. An upload writes the document in place (mode `wt`) and reads it back, once more when a provider cut
+  it short; it never writes over a change it has not merged (the content is compared first). An empty
+  document counts as no file. A database linked with a document before kept its link, as on Windows.
 - `.remote.bak` (the document as it was before a merge) is kept in the app's private storage: with access
   to one file only, the app cannot write beside it.
 

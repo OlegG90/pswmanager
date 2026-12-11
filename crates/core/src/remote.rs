@@ -40,7 +40,7 @@ pub trait Remote: Send + Sync {
     fn upload(&self, bytes: &[u8], expected: Option<&str>) -> Result<String, RemoteError>;
     /// The file as SyncKit's store reaches it, when the sync goes through
     /// SyncKit's class A ([crate::file_sync]); `None` for a store whose
-    /// decision and merge are still the app's own ([crate::sync]): a document.
+    /// decision and merge are still the app's own ([crate::sync]).
     fn file_store(&self) -> Result<Option<FileStore>, RemoteError> {
         Ok(None)
     }
@@ -451,8 +451,8 @@ impl modules::StorePlugin for DocumentPlugin {
         Err(RemoteError::Failed("A document is not created here".into()))
     }
     fn open(&self, location: &Location) -> Box<dyn Remote> {
-        let Location::Document { uri, .. } = location else { unreachable!("the document plugin opens a document") };
-        Box::new(crate::documents::DocumentFile { uri: uri.clone() })
+        let Location::Document { uri, name } = location else { unreachable!("the document plugin opens a document") };
+        Box::new(crate::documents::DocumentFile { uri: uri.clone(), name: name.clone() })
     }
     fn provider(&self) -> Option<&'static crate::oauth::Provider> {
         None
