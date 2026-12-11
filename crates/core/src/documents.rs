@@ -33,6 +33,7 @@ fn store() -> Result<&'static dyn DocumentStore, RemoteError> {
 
 /// A document as a database's remote file. Its revision is the hash of its
 /// content: Android's modification times and sizes cannot always tell an edit.
+// SYNCKIT-CANDIDATE: a one-file store over a document reached by reference (its spec §4.6), with hash conditions and a read-back after replace (synckit#61).
 pub struct DocumentFile {
     pub uri: String,
 }
