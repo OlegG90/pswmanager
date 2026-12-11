@@ -219,8 +219,8 @@ mod tests {
 
     #[test]
     fn changes_on_both_sides_of_a_document_are_merged_and_written_back() {
+        // Before its first sync through class A, so the link merges.
         let s = synced("mem:both");
-        assert_eq!(s.sync(), Ok(crate::sync::Outcome::UpToDate));
         s.add_here("Added on the phone");
         s.add_there("Added on the PC");
         assert!(matches!(s.sync(), Ok(crate::sync::Outcome::Merged(_))));

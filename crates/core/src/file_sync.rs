@@ -56,22 +56,20 @@ fn dataset(working: &Path, location: &Location) -> String {
 /// Forgets what SyncKit remembers of the database's file in `location`: it
 /// was linked anew, and the next sync starts from the app's choice.
 pub(crate) fn forget(store: &Store, working: &Path, location: &Location) {
-    if let Some(id) = store_id(location) {
-        if let Ok(engine) = engine(store.dir()) {
-            engine.forget_file(&dataset(working, location), id);
-        }
+    if let Ok(engine) = engine(store.dir()) {
+        engine.forget_file(&dataset(working, location), store_id(location));
     }
 }
 
-/// The id of the SyncKit store `location` is in, for a store class A syncs.
-fn store_id(location: &Location) -> Option<&'static str> {
+/// The id of the SyncKit store `location` is in.
+fn store_id(location: &Location) -> &'static str {
     match location {
-        Location::Folder { .. } => Some("folder"),
-        Location::WebDav { .. } => Some("webdav"),
-        Location::Dropbox { .. } => Some("dropbox"),
-        Location::GoogleDrive { .. } => Some("gdrive"),
-        Location::OneDrive { .. } => Some("onedrive"),
-        Location::Document { .. } => Some("document"),
+        Location::Folder { .. } => "folder",
+        Location::WebDav { .. } => "webdav",
+        Location::Dropbox { .. } => "dropbox",
+        Location::GoogleDrive { .. } => "gdrive",
+        Location::OneDrive { .. } => "onedrive",
+        Location::Document { .. } => "document",
     }
 }
 
@@ -94,9 +92,9 @@ fn set_waiting(dataset: &str, waits: bool) {
 }
 
 /// Makes the next pass read again a remote file it refused: the person gave
-/// a key, or asked to sync now. Nothing for a database class A does not sync.
+/// a key, or asked to sync now. Nothing for a database not synced.
 pub(crate) fn check_again(store: &Store) {
-    if !store.read(|s| s.remote().is_some_and(|r| store_id(&r.location).is_some())) {
+    if !store.read(|s| s.remote().is_some()) {
         return;
     }
     if let Ok(engine) = engine(store.dir()) {

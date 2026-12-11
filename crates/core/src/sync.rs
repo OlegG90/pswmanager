@@ -2,7 +2,7 @@
 //! compares both with where the last sync left them: an unchanged side takes
 //! the other's file, and when both changed they are merged. Every store goes
 //! through SyncKit's class A ([crate::file_sync]), which decides the same
-//! way; [attempt] here is left for a store without a SyncKit store.
+//! way; no store reaches [attempt] here any more.
 
 use crate::dbfile::{hash_hex, same_file, sibling, OpenError, BAK, REMOTE_BAK};
 use crate::encryption::{check_header, TOO_COSTLY};
