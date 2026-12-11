@@ -1,8 +1,7 @@
-//! A database synced with a folder, a WebDAV server or a cloud goes through
-//! SyncKit's class A (its spec §6.1): SyncKit decides between the working copy
-//! and the remote file from what it remembers of the last sync, and the
-//! KeePass merge is the app's hook. A document on Android keeps
-//! [crate::sync]'s own decision.
+//! A database synced with a folder, a WebDAV server, a cloud or a document on
+//! Android goes through SyncKit's class A (its spec §6.1): SyncKit decides
+//! between the working copy and the remote file from what it remembers of the
+//! last sync, and the KeePass merge is the app's hook.
 
 use crate::dbfile::{hash_hex, sibling, KeyChange, OpenError, Snapshot, REMOTE_BAK};
 use crate::remote::{revision_of, FileStore, Location, Remote};
@@ -72,7 +71,7 @@ fn store_id(location: &Location) -> Option<&'static str> {
         Location::Dropbox { .. } => Some("dropbox"),
         Location::GoogleDrive { .. } => Some("gdrive"),
         Location::OneDrive { .. } => Some("onedrive"),
-        Location::Document { .. } => None,
+        Location::Document { .. } => Some("document"),
     }
 }
 

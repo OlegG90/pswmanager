@@ -1040,11 +1040,11 @@ store sets it up too):
   Refused while the local file has changes the remote file lacks — unlocking syncs them first.
 - A LAN folder needs no account; the file in it is picked with the file dialog. It is reached through
   [SyncKit](https://github.com/OlegG90/synckit)'s folder store, the first part of the app's sync to move onto it
-  (SyncKit's spec §10, step 3), as WebDAV and the clouds are; Android's documents keep the app's own code. The
+  (SyncKit's spec §10, step 3), as WebDAV, the clouds and Android's documents are. The
   file is replaced through a temporary file in a `.synckit-tmp` folder beside it (removed again once it is
   empty), and only after its content is checked to be what the last sync left there. A folder that cannot be reached (a share that is offline,
   a drive that is gone) is offline, never empty: it is not made again.
-- **A LAN folder, WebDAV and the clouds sync through SyncKit's class A** (its spec §6.1): SyncKit makes the decision above
+- **A LAN folder, WebDAV, the clouds and Android's documents sync through SyncKit's class A** (its spec §6.1): SyncKit makes the decision above
   from what it keeps of the last sync in `synckit.json` in the data folder (the remote file's hash and the
   working copy's), and the KeePass merge, the key handling and the `.remote.bak` stay the app's, as its hooks.
   A remote file that changed is read with the unlocked database's keys; while the database is locked it waits
