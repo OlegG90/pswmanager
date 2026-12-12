@@ -3,10 +3,11 @@
 //! [pswm_core::documents], which this installs at start.
 
 use base64::Engine;
-use pswm_core::documents::{self, DocumentStore};
+use pswm_core::documents::{self, DocumentError, DocumentStore};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use tauri::plugin::mobile::PluginInvokeError;
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
 use tauri::{Manager, Runtime};
 use zeroize::Zeroizing;
@@ -118,9 +119,17 @@ struct Content {
     data: Option<String>,
 }
 
+/// The plugin's failure; access withdrawn comes with the code `withdrawn`.
+fn failure(error: PluginInvokeError) -> DocumentError {
+    match error {
+        PluginInvokeError::InvokeRejected(e) if e.code.as_deref() == Some("withdrawn") => DocumentError::Withdrawn,
+        error => DocumentError::Failed(error.to_string()),
+    }
+}
+
 impl<R: Runtime> Documents<R> {
-    fn call<T: DeserializeOwned>(&self, method: &str, args: impl Serialize) -> Result<T, String> {
-        self.0.run_mobile_plugin(method, args).map_err(|e| e.to_string())
+    fn call<T: DeserializeOwned>(&self, method: &str, args: impl Serialize) -> Result<T, DocumentError> {
+        self.0.run_mobile_plugin(method, args).map_err(failure)
     }
 
     fn pick(&self, method: &str) -> Result<Option<Picked>, String> {
@@ -134,7 +143,8 @@ impl<R: Runtime> Documents<R> {
         struct Args<'a> {
             path: &'a str,
         }
-        self.call::<serde_json::Value>("openFile", Args { path: &path.to_string_lossy() }).map(|_| ())
+        self.call::<serde_json::Value>("openFile", Args { path: &path.to_string_lossy() })?;
+        Ok(())
     }
 
     /// A `.kdbx` the user picks; `None` when they cancelled.
@@ -201,7 +211,8 @@ impl<R: Runtime> Documents<R> {
 
     /// Opens Android's page that turns All files access on for this app.
     pub fn ask_all_files_access(&self) -> Result<(), String> {
-        self.call::<serde_json::Value>("askAllFilesAccess", ()).map(|_| ())
+        self.call::<serde_json::Value>("askAllFilesAccess", ())?;
+        Ok(())
     }
 
     /// The names of the files in a picked folder.
@@ -250,21 +261,21 @@ impl<R: Runtime> Documents<R> {
 }
 
 impl<R: Runtime> DocumentStore for Documents<R> {
-    fn read(&self, uri: &str) -> Result<Option<Vec<u8>>, String> {
+    fn read(&self, uri: &str) -> Result<Option<Vec<u8>>, DocumentError> {
         if let Some(path) = local(uri) {
             return match std::fs::read(path) {
                 Ok(bytes) => Ok(Some(bytes)),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(path_error(path, e)),
+                Err(e) => Err(DocumentError::Failed(path_error(path, e))),
             };
         }
         let content: Content = self.call("read", UriArgs { uri })?;
-        content.data.map(|data| B64.decode(data).map_err(|e| e.to_string())).transpose()
+        content.data.map(|data| B64.decode(data).map_err(|e| DocumentError::Failed(e.to_string()))).transpose()
     }
 
-    fn write(&self, uri: &str, bytes: &[u8]) -> Result<(), String> {
+    fn write(&self, uri: &str, bytes: &[u8]) -> Result<(), DocumentError> {
         if let Some(path) = local(uri) {
-            return std::fs::write(path, bytes).map_err(|e| path_error(path, e));
+            return std::fs::write(path, bytes).map_err(|e| DocumentError::Failed(path_error(path, e)));
         }
         self.call::<serde_json::Value>("write", WriteArgs { uri, data: B64.encode(bytes) }).map(|_| ())
     }

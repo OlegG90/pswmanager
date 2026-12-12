@@ -248,6 +248,21 @@ pub fn link(
     Ok(true)
 }
 
+/// The person chose the current database's file again, at `location`: its
+/// access was withdrawn, or it was moved. The same file is only reached
+/// again, and what the last sync left of it still holds, so a change waiting
+/// here goes up as before. Another file is linked in its place and merged,
+/// which needs the unlocked database (`key`). True when it is another file.
+pub fn choose_again(store: &Store, location: crate::remote::Location, key: Option<&crate::dbfile::Snapshot>) -> Result<bool, String> {
+    let (working, state) = synced(store).ok_or("The database is not synced")?;
+    if state.location == location {
+        return Ok(false);
+    }
+    let key = key.ok_or("Unlock the database first")?;
+    link(store, &working, location, Some(LinkChoice::Merge), Some(key))?;
+    Ok(true)
+}
+
 /// Downloads the remote file into `working`; the sync state that goes with it.
 fn download_into(working: &Path, location: crate::remote::Location) -> Result<store::Remote, String> {
     let (bytes, revision) = location.open().download().map_err(|e| e.message())?;

@@ -16,7 +16,7 @@ use jni::signature::{MethodSignature, RuntimeMethodSignature};
 use jni::strings::JNIString;
 use jni::sys::{jboolean, JNI_FALSE, JNI_TRUE};
 use jni::{Env, EnvUnowned, JavaVM, Outcome};
-use pswm_core::documents::{self, DocumentStore};
+use pswm_core::documents::{self, DocumentError, DocumentStore};
 use pswm_core::secrets::{self, SecretStore};
 use pswm_core::session::Session;
 use pswm_core::store::Store;
@@ -134,9 +134,9 @@ impl Kotlin {
         signature: &str,
         args: &[Arg],
         read: impl FnOnce(&mut Env, JValueOwned) -> jni::errors::Result<T>,
-    ) -> Result<T, String> {
+    ) -> jni::errors::Result<T> {
         let name = JNIString::from(method);
-        let signature: RuntimeMethodSignature = signature.parse().map_err(|e: jni::errors::Error| e.to_string())?;
+        let signature: RuntimeMethodSignature = signature.parse()?;
         self.vm
             .attach_current_thread(|env| {
                 env.with_local_frame(8, |env| -> jni::errors::Result<T> {
@@ -155,9 +155,6 @@ impl Kotlin {
                     read(env, value)
                 })
             })
-            // As before: the Java exception's own text is not passed on (a
-            // keystore's could say more than the user needs).
-            .map_err(|_: jni::errors::Error| format!("{method} failed"))
     }
 }
 
@@ -167,6 +164,9 @@ impl SecretStore for Secrets {
     fn write(&self, name: &str, secret: &str) -> Result<(), String> {
         let signature = "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V";
         self.0.call(&self.0.keystore, "write", signature, &[Arg::Text(name), Arg::Text(secret)], |_, _| Ok(()))
+            // A Java exception's own text is not passed on: a keystore's
+            // could say more than the user needs.
+            .map_err(|_| "write failed".into())
     }
 
     fn read(&self, name: &str) -> Option<Zeroizing<String>> {
@@ -192,8 +192,17 @@ impl SecretStore for Secrets {
 
 struct Documents(Arc<Kotlin>);
 
+/// `DocumentIo`'s failure, told apart as the plugin's code does.
+fn failure(error: jni::errors::Error) -> DocumentError {
+    match error {
+        jni::errors::Error::CaughtJavaException { name, .. } if name == "java.lang.SecurityException" => DocumentError::Withdrawn,
+        jni::errors::Error::CaughtJavaException { msg, .. } => DocumentError::Failed(msg),
+        error => DocumentError::Failed(error.to_string()),
+    }
+}
+
 impl DocumentStore for Documents {
-    fn read(&self, uri: &str) -> Result<Option<Vec<u8>>, String> {
+    fn read(&self, uri: &str) -> Result<Option<Vec<u8>>, DocumentError> {
         let signature = "(Landroid/content/Context;Ljava/lang/String;)[B";
         self.0.call(&self.0.document_io, "read", signature, &[Arg::Text(uri)], |env, value| {
             let value = value.l()?;
@@ -203,10 +212,11 @@ impl DocumentStore for Documents {
             let value = env.cast_local::<JByteArray>(value)?;
             env.convert_byte_array(&value).map(Some)
         })
+        .map_err(failure)
     }
 
-    fn write(&self, uri: &str, bytes: &[u8]) -> Result<(), String> {
+    fn write(&self, uri: &str, bytes: &[u8]) -> Result<(), DocumentError> {
         let signature = "(Landroid/content/Context;Ljava/lang/String;[B)V";
-        self.0.call(&self.0.document_io, "write", signature, &[Arg::Text(uri), Arg::Bytes(bytes)], |_, _| Ok(()))
+        self.0.call(&self.0.document_io, "write", signature, &[Arg::Text(uri), Arg::Bytes(bytes)], |_, _| Ok(())).map_err(failure)
     }
 }

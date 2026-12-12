@@ -297,11 +297,14 @@ class DocumentsPlugin(private val activity: Activity) : Plugin(activity) {
     return -1
   }
 
-  /** Runs `work` off the main thread and answers with what it returns, or its error. */
+  /** Runs `work` off the main thread and answers with what it returns, or its
+   *  error: with the code `withdrawn` when Android took the access back. */
   private fun background(invoke: Invoke, work: () -> JSObject) {
     Thread {
       try {
         invoke.resolve(work())
+      } catch (e: SecurityException) {
+        invoke.reject(e.message ?: e.toString(), "withdrawn")
       } catch (e: Exception) {
         invoke.reject(e.message ?: e.toString())
       }
