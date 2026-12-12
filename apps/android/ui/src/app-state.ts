@@ -40,6 +40,8 @@ export function appState(clock = () => Date.now()) {
     syncLine: '',
     /** The last sync went wrong. */
     syncProblem: false,
+    /** A sync changed entries since the list last read them. */
+    listingOld: false,
     /** The last sync asked to sign in to the store again. */
     signInAgain: false,
     /** Why the visible copy was not written at the last sync, if it was not. */
@@ -74,6 +76,7 @@ export function appState(clock = () => Date.now()) {
     synced(synced: Synced) {
       state.syncLine = synced.text
       state.syncProblem = synced.problem
+      if (synced.changed) state.listingOld = true
       state.signInAgain = synced.signIn
       state.copyProblem = synced.copyProblem
       state.otherKey = synced.otherKey

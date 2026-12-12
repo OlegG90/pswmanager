@@ -104,7 +104,7 @@ path, as a LAN folder's file is on Windows (through SyncKit's folder store, as t
 - **Choose the file again…** (Settings › Sync, and the *Sync* sheet after a sync that went wrong) picks the
   file anew, by the same pickers as *Open a local file*. The same file is only reached again: changes waiting
   go up as before. Another one (the file was moved) takes its place and is merged; it must open with the
-  database's key.
+  database's key. A database that locked behind the picker keeps the choice and merges at the next unlock.
 - It syncs through SyncKit's class A, as a LAN folder does on Windows, over SyncKit's store of one file in
   a document (its spec §4.6, synckit#61): the app hands it reading and replacing the document, SyncKit does the
   rest. An upload writes the document in place (mode `wt`) and reads it back, once more when a provider cut

@@ -40,6 +40,13 @@ describe('appState', () => {
     expect(app.localFile()).toBe(false)
   })
 
+  it('remembers that a sync changed entries until the list reads them', () => {
+    const app = appState()
+    app.synced({ ...synced(false), changed: true })
+    app.synced(synced(false))
+    expect(app.listingOld).toBe(true)
+  })
+
   it('forgets the key change only when the page locked', () => {
     const app = appState()
     Object.assign(app, { unlocked: true, otherKey: true, keyAsked: true, query: 'mail' })

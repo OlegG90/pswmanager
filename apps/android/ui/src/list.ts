@@ -170,11 +170,25 @@ export function listScreen(opened: Listing) {
     scroll.scrollTop = place.top
     list.querySelector(`li[data-id="${CSS.escape(place.id)}"]`)?.scrollIntoView({ block: 'nearest' })
   }
+  const readAgain = () => {
+    if (!app.listingOld) return
+    // Before the answer: a sync that changes entries meanwhile asks again.
+    app.listingOld = false
+    void api.listing().then((fresh) => {
+      // Left meanwhile: the next list reads them.
+      if (!list.isConnected) return void (app.listingOld = true)
+      listing = fresh
+      fill()
+    }, () => (app.listingOld = true))
+  }
+  // A sync may have changed entries while another screen (Settings, say) was open.
+  readAgain()
+  status.classList.toggle('problem', app.syncProblem)
   screens.onSynced((synced) => {
     status.textContent = synced.text
     status.classList.toggle('problem', synced.problem)
     newKey.hidden = !synced.otherKey
-    if (synced.changed) void api.listing().then((fresh) => ((listing = fresh), fill()))
+    readAgain()
     if (app.askForKey()) void otherKeyScreen()
   })
   if (app.askForKey()) void otherKeyScreen()
