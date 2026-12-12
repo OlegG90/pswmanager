@@ -1039,10 +1039,9 @@ store sets it up too):
 - **Stop syncing**: the database stays where it is, as a plain local file; the remote file is left alone.
   Refused while the local file has changes the remote file lacks — unlocking syncs them first.
 - A LAN folder needs no account; the file in it is picked with the file dialog. It is reached through
-  [SyncKit](https://github.com/OlegG90/synckit)'s folder store, the first part of the app's sync to move onto it
-  (SyncKit's spec §10, step 3), as WebDAV, the clouds and Android's documents are. The
-  file is replaced through a temporary file in a `.synckit-tmp` folder beside it (removed again once it is
-  empty), and only after its content is checked to be what the last sync left there. A folder that cannot be reached (a share that is offline,
+  [SyncKit](https://github.com/OlegG90/synckit)'s folder store, as WebDAV, the clouds and Android's documents are
+  through its others. The file is replaced through a temporary file in a `.synckit-tmp-<random>` folder beside
+  it, each write's own (removed again after it), and only after its content is checked to be what the last sync left there. A folder that cannot be reached (a share that is offline,
   a drive that is gone) is offline, never empty: it is not made again.
 - **A LAN folder, WebDAV, the clouds and Android's documents sync through SyncKit's class A** (its spec §6.1): SyncKit makes the decision above
   from what it keeps of the last sync in `synckit.json` in the data folder (the remote file's hash and the
