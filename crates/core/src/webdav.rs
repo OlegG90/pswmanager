@@ -146,8 +146,8 @@ impl Remote for WebDavFile {
         store()?.put(&self.name, bytes, when).map(revision_text).map_err(failed)
     }
 
-    fn file_store(&self) -> Result<Option<FileStore>, RemoteError> {
-        Ok(Some(FileStore { store: Arc::new(store()?), path: self.name.clone(), error: failed }))
+    fn file_store(&self) -> Result<FileStore, RemoteError> {
+        Ok(FileStore { store: Arc::new(store()?), path: self.name.clone(), error: failed })
     }
 }
 

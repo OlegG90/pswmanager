@@ -57,29 +57,15 @@ pub struct DbFile {
 /// Copies of the database (by hash) each key did not open, so the same bytes
 /// are not tried with the same key again: each key derivation takes a second
 /// or more, and a copy on another device's key is read on every sync and
-/// every change on disk. A key added later is tried at once. Also the remote
-/// file's revisions no key opened, or that were refused unopened, so they are
-/// not downloaded again ([Snapshot::known_unopened], [Snapshot::known_refused]).
-/// And a key the file was moved off that opened a copy but was not followed
-/// onto it ([Snapshot::parse]), kept apart ([Snapshot::not_followed]). Kept
-/// while the database is unlocked.
+/// every change on disk. A key added later is tried at once. Also a key the
+/// file was moved off that opened a copy but was not followed onto it
+/// ([Snapshot::parse]), kept apart ([Snapshot::not_followed]). Kept while the
+/// database is unlocked.
 #[derive(Clone, Default)]
 struct Failed(Arc<Mutex<Vec<Attempt>>>);
 
-/// A key, and the hash of a copy it was tried on (or of a remote revision,
-/// [revision_id]).
+/// A key, and the hash of a copy it was tried on.
 type Attempt = (DatabaseKey, [u8; 32]);
-
-/// A remote file's revision as [Failed] keeps it, apart from any copy's hash.
-fn revision_id(revision: &str) -> [u8; 32] {
-    hash(format!("remote revision {revision}").as_bytes())
-}
-
-/// A remote file's revision refused before any key was tried, as [Failed]
-/// keeps it, apart from [revision_id].
-fn refused_id(revision: &str) -> [u8; 32] {
-    hash(format!("refused remote revision {revision}").as_bytes())
-}
 
 impl Failed {
     /// The most kept, the oldest let go of first: two copies (the file on this
@@ -507,26 +493,8 @@ impl Snapshot {
         Ok(Some(Read { db, hash: now, key_change }))
     }
 
-    /// True when none of the keys opened the remote file at `revision` before
-    /// ([Snapshot::note_unopened]): it need not be downloaded again until
-    /// it changes or a key is added.
-    pub fn known_unopened(&self, revision: &str) -> bool {
-        let id = revision_id(revision);
-        (0..self.keys.len()).all(|i| self.passed_over(i, &id))
-    }
-
-    /// Keeps that none of the keys opened the remote file at `revision`. For
-    /// a key the file was moved off, which may have opened it and not been
-    /// followed onto it, only that is kept.
-    pub fn note_unopened(&self, revision: &str) {
-        let id = revision_id(revision);
-        for (i, key) in self.keys.iter().enumerate() {
-            self.failed.add(key, if i < self.followed { id } else { self.not_followed(&id) });
-        }
-    }
-
     /// What [Failed] keeps when a key the file was moved off opened `copy` (a
-    /// copy's hash or a [revision_id]) but was not followed onto it: apart
+    /// copy's hash) but was not followed onto it: apart
     /// from a key not opening it, so that it counts only while the key is
     /// still one the file was moved off (given again, it is tried at once,
     /// whatever a sync that took its snapshot before kept), and with the time
@@ -540,23 +508,6 @@ impl Snapshot {
     fn passed_over(&self, i: usize, copy: &[u8; 32]) -> bool {
         let key = &self.keys[i];
         self.failed.contains(key, copy) || i >= self.followed && self.failed.contains(key, &self.not_followed(copy))
-    }
-
-    /// True when the remote file at `revision` was refused before any key was
-    /// tried ([Snapshot::note_refused]): it need not be downloaded again
-    /// until it changes.
-    pub fn known_refused(&self, revision: &str) -> bool {
-        let id = refused_id(revision);
-        self.keys.iter().any(|key| self.failed.contains(key, &id))
-    }
-
-    /// Keeps that the remote file at `revision` was refused as
-    /// [crate::encryption::TOO_COSTLY]. That does not depend on the key, so
-    /// it is kept with the file's own.
-    pub fn note_refused(&self, revision: &str) {
-        if let Some(key) = self.keys.first() {
-            self.failed.add(key, refused_id(revision));
-        }
     }
 
     /// Opens another copy of the database (a downloaded one) with the first
@@ -898,16 +849,12 @@ pub mod tests {
         let before = file.snapshot();
         file.remember_key(key());
         assert!(matches!(before.parse(&copy), Err(OpenError::OtherKey(_))));
-        before.note_unopened("2");
-        assert!(before.known_unopened("2"));
-        assert!(!file.snapshot().known_unopened("2"));
         assert!(matches!(file.snapshot().parse(&copy), Ok((_, KeyChange::Newer(k))) if k == key()));
 
         // Let go of (its first try failed, say) and given again, it still opens the copy.
         file.forget_key(&key());
-        assert!(file.snapshot().known_unopened("2"));
+        assert!(matches!(file.snapshot().parse(&copy), Err(OpenError::OtherKey(_))));
         file.remember_key(key());
-        assert!(!file.snapshot().known_unopened("2"));
         assert!(matches!(file.snapshot().parse(&copy), Ok((_, KeyChange::Newer(k))) if k == key()));
     }
 

@@ -94,7 +94,8 @@ path, as a LAN folder's file is on Windows (through SyncKit's folder store, as t
 - Its revision is the hash of its content (Android's modification times and sizes cannot always tell an
   edit), so a change made elsewhere — Keepass2Android, Syncthing, another app — is seen at the next sync.
 - It syncs at the moments in *Synchronisation* below: unlock, coming to the front, after a change, going
-  to the background, and pull-down. No network is needed, so it is always "online".
+  to the background, and every few minutes in front; syncing by hand (*Sync now*, the pull) is for a cloud
+  store only. No network is needed, so it is always "online".
 - It syncs through SyncKit's class A, as a LAN folder does on Windows, over SyncKit's store of one file in
   a document (its spec §4.6, synckit#61): the app hands it reading and replacing the document, SyncKit does the
   rest. An upload writes the document in place (mode `wt`) and reads it back, once more when a provider cut
@@ -509,7 +510,7 @@ background.
 | An entry is created, edited or deleted (stage A2) | upload about 10 s after the last such change (tags and the star alone wait for the next sync, as on Windows) |
 | The app goes to the background with changes not uploaded | an upload at once; if Android stops it, a WorkManager job (needs a network for a cloud store) uploads the working copy later |
 | Lock (by hand or on its own) | an upload only, as on Windows: a merge waits for the next unlock; the WorkManager job too when changes are waiting |
-| Pull down on the list, or **Sync now** | yes |
+| Pull down on the list, or **Sync now** | yes, with a cloud store linked |
 | While the app is in front and unlocked | the remote revision is checked every 5 min (1–60, or off), as on Windows: timed by the backend from the last sync's end, checked every 10 s (#388) |
 
 - The background upload never needs the database's key: it uploads the encrypted working copy, conditional

@@ -38,12 +38,8 @@ pub trait Remote: Send + Sync {
     /// Replaces the file if it is still at `expected` (`None`: there is no
     /// file yet), and returns the new revision; otherwise [RemoteError::Changed].
     fn upload(&self, bytes: &[u8], expected: Option<&str>) -> Result<String, RemoteError>;
-    /// The file as SyncKit's store reaches it, when the sync goes through
-    /// SyncKit's class A ([crate::file_sync]); `None` for a store whose
-    /// decision and merge are still the app's own ([crate::sync]).
-    fn file_store(&self) -> Result<Option<FileStore>, RemoteError> {
-        Ok(None)
-    }
+    /// The file as SyncKit's store reaches it, for the sync ([crate::file_sync]).
+    fn file_store(&self) -> Result<FileStore, RemoteError>;
 }
 
 /// A remote file in one of SyncKit's stores.
@@ -515,9 +511,9 @@ impl Remote for Folder {
         store.put(&name, bytes, when).map(revision_text).map_err(remote_error)
     }
 
-    fn file_store(&self) -> Result<Option<FileStore>, RemoteError> {
+    fn file_store(&self) -> Result<FileStore, RemoteError> {
         let (store, path) = self.store()?;
-        Ok(Some(FileStore { store: Arc::new(store), path, error: remote_error }))
+        Ok(FileStore { store: Arc::new(store), path, error: remote_error })
     }
 }
 

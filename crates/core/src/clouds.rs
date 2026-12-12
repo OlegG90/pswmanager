@@ -125,7 +125,7 @@ impl Remote for InCloud {
         store(self.cloud).put(&self.name, bytes, when).map(revision_text).map_err(|e| failed(self.cloud, e))
     }
 
-    fn file_store(&self) -> Result<Option<FileStore>, RemoteError> {
+    fn file_store(&self) -> Result<FileStore, RemoteError> {
         // The sync takes a plain function, so each cloud has its own.
         let error: fn(StoreError) -> RemoteError = match self.cloud {
             Cloud::Dropbox => |e| failed(Cloud::Dropbox, e),
@@ -133,7 +133,7 @@ impl Remote for InCloud {
             Cloud::OneDrive => |e| failed(Cloud::OneDrive, e),
             Cloud::WebDav => unreachable!("a WebDAV server is not a cloud store"),
         };
-        Ok(Some(FileStore { store: store(self.cloud), path: self.name.clone(), error }))
+        Ok(FileStore { store: store(self.cloud), path: self.name.clone(), error })
     }
 }
 
