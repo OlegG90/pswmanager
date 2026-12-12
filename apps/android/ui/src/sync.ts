@@ -104,6 +104,7 @@ export async function chooseFileAgain() {
     if (!status) return
     app.database = status.database
     app.syncLine = 'Syncing…'
+    app.syncProblem = false
     snack(`Syncing with ${status.database?.syncedWith}…`)
   } catch (e) {
     snack(String(e))
@@ -147,9 +148,10 @@ export function applySync(synced: Synced) {
 const signInButton = (cloud: Cloud, close: () => void) =>
   button('Sign in', 'Sign in again', () => (close(), void signIn(cloud).then(() => api.syncNow(), (e) => snack(String(e)))), 'primary')
 
-/** The button for [chooseFileAgain]; `before` runs first (closes a sheet). */
-export const chooseAgainButton = (before = () => {}) =>
-  button('Choose the file again…', 'When it was moved, or PswManager lost access to it', () => (before(), void chooseFileAgain()))
+/** The button for [chooseFileAgain]: `before` runs first (closes a sheet), and
+ *  `after` once it is done, unless the database locked behind the picker. */
+export const chooseAgainButton = (before = () => {}, after = () => {}) =>
+  button('Choose the file again…', 'When it was moved, or PswManager lost access to it', () => (before(), void chooseFileAgain().then(() => app.unlocked && after())))
 
 /** The status line's sheet: what the last sync did, and Sync now with a store linked. */
 export function syncSheet() {

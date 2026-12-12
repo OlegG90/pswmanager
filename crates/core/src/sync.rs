@@ -252,7 +252,7 @@ pub fn link(
 /// access was withdrawn, or it was moved. The same file is only reached
 /// again, and what the last sync left of it still holds, so a change waiting
 /// here goes up as before. Another file is linked in its place and merged,
-/// which needs the unlocked database (`key`). Whether it is another one.
+/// which needs the unlocked database (`key`). True when it is another file.
 pub fn choose_again(store: &Store, location: crate::remote::Location, key: Option<&crate::dbfile::Snapshot>) -> Result<bool, String> {
     let (working, state) = synced(store).ok_or("The database is not synced")?;
     if state.location == location {
