@@ -69,8 +69,8 @@ type Attempt = (DatabaseKey, [u8; 32]);
 
 impl Failed {
     /// The most kept, the oldest let go of first: two copies (the file on this
-    /// PC and the remote one) and the remote revision, with a few keys each.
-    /// One let go of too early costs one more download or derivation.
+    /// PC and the remote one), with a few keys each. One let go of too early
+    /// costs one more derivation.
     const KEPT: usize = 24;
 
     /// True when `key` did not open `copy`.
@@ -494,11 +494,11 @@ impl Snapshot {
     }
 
     /// What [Failed] keeps when a key the file was moved off opened `copy` (a
-    /// copy's hash) but was not followed onto it: apart
-    /// from a key not opening it, so that it counts only while the key is
-    /// still one the file was moved off (given again, it is tried at once,
-    /// whatever a sync that took its snapshot before kept), and with the time
-    /// the file's key was set, which that depends on.
+    /// copy's hash) but was not followed onto it: apart from a key not opening
+    /// it, so that it counts only while the key is still one the file was
+    /// moved off (given again, it is tried at once, whatever a sync that took
+    /// its snapshot before kept), and with the time the file's key was set,
+    /// which that depends on.
     fn not_followed(&self, copy: &[u8; 32]) -> [u8; 32] {
         hash(format!("not followed onto {copy:?} since {:?}", self.key_changed).as_bytes())
     }
