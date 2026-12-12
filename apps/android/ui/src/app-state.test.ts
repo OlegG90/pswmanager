@@ -28,6 +28,18 @@ describe('appState', () => {
     expect(app.askForKey()).toBe(true)
   })
 
+  it('tells a file on the phone, which can be chosen again, from a cloud store', () => {
+    const app = appState()
+    expect(app.localFile()).toBe(false)
+    const on = (database: object) => Object.assign(app, { database })
+    on({ syncedWith: 'base.kdbx', cloud: null })
+    expect([app.localFile(), app.linked()]).toEqual([true, false])
+    on({ syncedWith: 'Dropbox', cloud: 'dropbox' })
+    expect([app.localFile(), app.linked()]).toEqual([false, true])
+    on({ syncedWith: null, cloud: null })
+    expect(app.localFile()).toBe(false)
+  })
+
   it('forgets the key change only when the page locked', () => {
     const app = appState()
     Object.assign(app, { unlocked: true, otherKey: true, keyAsked: true, query: 'mail' })

@@ -96,6 +96,15 @@ path, as a LAN folder's file is on Windows (through SyncKit's folder store, as t
 - It syncs at the moments in *Synchronisation* below: unlock, coming to the front, after a change, going
   to the background, and every few minutes in front; syncing by hand (*Sync now*, the pull) is for a cloud
   store only. No network is needed, so it is always "online".
+- **Access withdrawn:** Android takes the app's access to a picked document back when the file is deleted or
+  renamed in its Files app, even if a file of that name is put there again. The sync then says *PswManager no
+  longer has access to base.kdbx: choose the file again*; the database stays usable, its changes wait, and the
+  file is not touched. SyncKit hears of it as `SignIn` (its spec §4.6), so the background job does not keep
+  trying.
+- **Choose the file again…** (Settings › Sync, and the *Sync* sheet after a sync that went wrong) picks the
+  file anew, by the same pickers as *Open a local file*. The same file is only reached again: changes waiting
+  go up as before. Another one (the file was moved) takes its place and is merged; it must open with the
+  database's key.
 - It syncs through SyncKit's class A, as a LAN folder does on Windows, over SyncKit's store of one file in
   a document (its spec §4.6, synckit#61): the app hands it reading and replacing the document, SyncKit does the
   rest. An upload writes the document in place (mode `wt`) and reads it back, once more when a provider cut

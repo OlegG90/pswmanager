@@ -189,6 +189,17 @@ pub async fn open_database_at(app: AppHandle, folder: String, name: String) -> R
     .await
 }
 
+/// The local file the database syncs with, chosen again in a browsed folder
+/// ([crate::syncing::choose_file_again]).
+#[tauri::command]
+pub async fn choose_file_again_at(app: AppHandle, folder: String, name: String) -> Result<Status, String> {
+    off_main(move || {
+        let (path, _) = existing(&folder, &name)?;
+        crate::syncing::reach_again(&app, pswm_core::remote::Location::Folder { path })
+    })
+    .await
+}
+
 /// Makes a new key file named `name` in a browsed folder, never over a file
 /// already there.
 #[tauri::command]

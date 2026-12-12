@@ -1,6 +1,6 @@
 import { button, el, enterPresses, errorLine } from '../../../../src/dom'
 import { input } from '../../../../src/editor-parts'
-import { api, type NewKeyFile, type Picked } from './api'
+import { api, type NewKeyFile, type Picked, type Status } from './api'
 import { app, sheet, snack } from './page'
 
 // Files and folders on the phone (#207): browsed here with All files access,
@@ -40,6 +40,11 @@ export function onPhone<T>(what: string, browse: (done: (it: T | null) => void, 
 /** A folder on the phone, for a new database or the visible copy. */
 export const phoneFolder = (what: string) =>
   onPhone<Picked>(what, (done, picker) => browsePhone({ folder: api.folderAt, done, picker }), api.pickFolder)
+
+/** A database on the phone: `pick` takes the one browsed to, `picker` opens
+ *  Android's file picker. */
+export const phoneDatabase = (what: string, pick: (folder: string, name: string) => Promise<Status>, picker: () => Promise<Status | null>) =>
+  onPhone<Status>(what, (done, toPicker) => browsePhone({ first: (n) => /\.kdbx$/i.test(n), pick, done, picker: toPicker }), picker)
 
 /** A key file to choose (`make`: a new one to make) (#207). */
 export function chooseKeyFile(make: boolean, done: (keyFile: Picked) => void, fail: (message: string) => void) {

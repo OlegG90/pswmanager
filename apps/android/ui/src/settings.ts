@@ -10,7 +10,7 @@ import { svgIcon } from './icons'
 import { app, applySettings, confirmSheet, backBar, iconButton, overlay, screen, screens, sheet, show, snack } from './page'
 import { keyFileChooser } from './phone-files'
 import { slide, type Sliding, swipes } from './slides'
-import { clouds, filesIn, signIn, STORES } from './sync'
+import { chooseAgainButton, clouds, filesIn, signIn, STORES } from './sync'
 
 // The settings screen and its tabs, with the screens they open (the key, the
 // encryption).
@@ -429,6 +429,7 @@ function tab(which: Exclude<Tab, 'database' | 'modules'>, s: Settings): Node[] {
         ...(app.database?.cloud ? [el('p', { className: 'muted' }, app.database.copyFolder ? `Copy on this phone: ${app.database.copyFolder}` : 'No copy on this phone yet')] : []),
         choice('Check for changes', 'While the app is in front and unlocked', 'syncEveryMinutes', s.syncEveryMinutes, minutes('Off')),
         ...(app.linked() ? [button('Sync now', 'Sync now', () => void api.syncNow().then(() => snack('Syncing…')), 'primary')] : []),
+        ...(app.localFile() ? [chooseAgainButton()] : []),
         ...(app.database ? (app.database.cloud ? stopSyncing(app.database) : syncWithStore()) : []),
         el('p', { className: 'muted' }, 'To use another database, lock this one and choose “Use another database…”: its file stays where it is.'),
       ]

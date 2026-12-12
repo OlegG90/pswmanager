@@ -7,10 +7,12 @@
 
 use crate::app::{off_main, status_of, Latest, Status};
 use crate::documents;
+use pswm_core::remote::Location;
 use pswm_core::session::Session;
 use pswm_core::store::Store;
 use pswm_core::sync;
 use pswm_core::syncs::{Report, Syncs};
+use pswm_core::vault::Vault;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State, Wry};
 
@@ -158,6 +160,36 @@ pub async fn stop_syncing(app: AppHandle) -> Result<Status, String> {
         })
     })
     .await
+}
+
+/// The local file the database syncs with, picked again (its access was
+/// withdrawn, or it was moved): `None` when cancelled. See [sync::choose_again].
+#[tauri::command]
+pub async fn choose_file_again(app: AppHandle) -> Result<Option<Status>, String> {
+    off_main(move || {
+        let Some(picked) = app.state::<documents::Documents<Wry>>().pick_file()? else { return Ok(None) };
+        reach_again(&app, Location::Document { uri: picked.uri, name: picked.name }).map(Some)
+    })
+    .await
+}
+
+/// The database syncs with its file at `location` from now on, changes
+/// waiting here included; the sync starts at once.
+pub(crate) fn reach_again(app: &AppHandle, location: Location) -> Result<Status, String> {
+    let (store, session) = (app.state::<Store>(), app.state::<Session>());
+    while_not_syncing(app, || {
+        if store.read(|s| s.syncs_with_cloud()) {
+            return Err("This database syncs with a cloud store, not a file on this phone".into());
+        }
+        let key = session.read(Vault::snapshot).ok().flatten();
+        if sync::choose_again(&store, location, key.as_ref())? {
+            // A copy from before syncing with a store stopped is not this file.
+            crate::visible::forget(&store)?;
+        }
+        Ok(())
+    })?;
+    start(app.clone());
+    Ok(status_of(&store, &session))
 }
 
 /// Puts the synced database's visible copy into `folder` (in place of where it was).

@@ -10,9 +10,33 @@ use synckit::{Document, DocumentStore as OneFile, Kind, Precondition, Store, Sto
 
 pub trait DocumentStore: Send + Sync {
     /// The document's content, or `None` when it is gone.
-    fn read(&self, uri: &str) -> Result<Option<Vec<u8>>, String>;
+    fn read(&self, uri: &str) -> Result<Option<Vec<u8>>, DocumentError>;
     /// Replaces the document's content.
-    fn write(&self, uri: &str, bytes: &[u8]) -> Result<(), String>;
+    fn write(&self, uri: &str, bytes: &[u8]) -> Result<(), DocumentError>;
+}
+
+/// Why the platform could not reach a document.
+#[derive(Debug, PartialEq)]
+pub enum DocumentError {
+    /// The platform took back the access given when the person picked it:
+    /// only picking it again gives it back.
+    Withdrawn,
+    Failed(String),
+}
+
+impl std::fmt::Display for DocumentError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DocumentError::Withdrawn => f.write_str("PswManager no longer has access to it: choose it again"),
+            DocumentError::Failed(message) => f.write_str(message),
+        }
+    }
+}
+
+impl From<DocumentError> for String {
+    fn from(e: DocumentError) -> String {
+        e.to_string()
+    }
 }
 
 static STORE: OnceLock<Box<dyn DocumentStore>> = OnceLock::new();
@@ -24,7 +48,7 @@ pub fn install(store: Box<dyn DocumentStore>) {
 
 /// A document's content through the installed store; `None` when it is gone.
 pub fn read(uri: &str) -> Result<Option<Vec<u8>>, String> {
-    store().map_err(|e| e.message())?.read(uri)
+    Ok(store().map_err(|e| e.message())?.read(uri)?)
 }
 
 fn store() -> Result<&'static dyn DocumentStore, RemoteError> {
@@ -42,34 +66,47 @@ pub struct DocumentFile {
     pub name: String,
 }
 
-/// A document through the installed store, as SyncKit reaches it. The
-/// platform tells no kinds of failure apart, so any is a plain failure.
-struct Picked(String);
+/// A document through the installed store, as SyncKit reaches it.
+struct Picked {
+    uri: String,
+    name: String,
+}
+
+impl Picked {
+    /// Access withdrawn is SyncKit's `SignIn` (its spec §4.6): only the
+    /// person can give it again. The platform tells no other failures apart.
+    fn failed(&self, e: DocumentError) -> StoreError {
+        match e {
+            DocumentError::Withdrawn => StoreError::new(Kind::SignIn, format!("PswManager no longer has access to {}: choose the file again", self.name)),
+            DocumentError::Failed(message) => StoreError::other(message),
+        }
+    }
+}
 
 impl Document for Picked {
     fn read(&self) -> Result<Vec<u8>, StoreError> {
         let store = store().map_err(|e| StoreError::other(e.message()))?;
-        store.read(&self.0).map_err(StoreError::other)?.ok_or_else(|| StoreError::not_found("The database file is gone"))
+        store.read(&self.uri).map_err(|e| self.failed(e))?.ok_or_else(|| StoreError::not_found("The database file is gone"))
     }
 
     fn replace(&self, bytes: &[u8]) -> Result<(), StoreError> {
         let store = store().map_err(|e| StoreError::other(e.message()))?;
-        store.write(&self.0, bytes).map_err(StoreError::other)
+        store.write(&self.uri, bytes).map_err(|e| self.failed(e))
     }
 }
 
-/// A document's failure as the sync says it: only a write that came second
-/// is told apart.
+/// A document's failure as the sync says it.
 fn failed(e: StoreError) -> RemoteError {
     match e.kind {
         Kind::Changed => RemoteError::Changed,
+        Kind::SignIn => RemoteError::SignIn(e.message),
         _ => RemoteError::Failed(e.message),
     }
 }
 
 impl DocumentFile {
     fn store(&self) -> OneFile {
-        OneFile::new(Picked(self.uri.clone()), &self.name)
+        OneFile::new(Picked { uri: self.uri.clone(), name: self.name.clone() }, &self.name)
     }
 }
 
@@ -103,15 +140,22 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    /// Documents in memory; a write to `torn:` keeps only half the bytes once.
+    /// Documents in memory; a write to `torn:` keeps only half the bytes
+    /// once, and one named in [WITHDRAWN] is out of reach.
     #[derive(Default)]
     struct Memory(Mutex<HashMap<String, Vec<u8>>>, Mutex<bool>);
 
+    /// The documents whose access was taken back.
+    static WITHDRAWN: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+
     impl DocumentStore for Memory {
-        fn read(&self, uri: &str) -> Result<Option<Vec<u8>>, String> {
+        fn read(&self, uri: &str) -> Result<Option<Vec<u8>>, DocumentError> {
+            if WITHDRAWN.lock().unwrap().contains(&uri) {
+                return Err(DocumentError::Withdrawn);
+            }
             Ok(self.0.lock().unwrap().get(uri).cloned())
         }
-        fn write(&self, uri: &str, bytes: &[u8]) -> Result<(), String> {
+        fn write(&self, uri: &str, bytes: &[u8]) -> Result<(), DocumentError> {
             let mut torn = self.1.lock().unwrap();
             let kept = if uri.starts_with("torn:") && !*torn { &bytes[..bytes.len() / 2] } else { bytes };
             *torn |= uri.starts_with("torn:");
@@ -229,5 +273,47 @@ mod tests {
         let there = s.titles_there();
         assert!(there.contains(&"Added on the phone".to_string()) && there.contains(&"Added on the PC".to_string()));
         assert_eq!(s.sync(), Ok(crate::sync::Outcome::UpToDate));
+    }
+
+    #[test]
+    fn a_change_waits_while_access_is_withdrawn_and_goes_up_once_the_file_is_chosen_again() {
+        use crate::sync::{choose_again, has_pending, settled, Outcome, SyncError};
+        let s = synced("mem:withdrawn");
+        assert_eq!(s.sync(), Ok(Outcome::UpToDate));
+        WITHDRAWN.lock().unwrap().push("mem:withdrawn");
+        s.add_here("Added on the phone");
+        let refused = s.sync();
+        assert_eq!(refused, Err(SyncError::SignIn("PswManager no longer has access to base.kdbx: choose the file again".into())));
+        assert!(settled(&refused), "trying again by itself changes nothing");
+        assert!(has_pending(&s.store));
+
+        // Picked again: the same document, so nothing is linked anew.
+        WITHDRAWN.lock().unwrap().retain(|uri| *uri != "mem:withdrawn");
+        let location = s.store.read(|st| st.remote().unwrap().location.clone());
+        assert_eq!(choose_again(&s.store, location, None), Ok(false));
+        assert_eq!(s.sync(), Ok(Outcome::Uploaded));
+        assert!(s.titles_there().contains(&"Added on the phone".to_string()));
+    }
+
+    #[test]
+    fn a_file_moved_and_chosen_again_takes_its_place_and_is_merged() {
+        use crate::remote::Location;
+        use crate::sync::{choose_again, Outcome};
+        let mut s = synced("mem:old place");
+        assert_eq!(s.sync(), Ok(Outcome::UpToDate));
+        s.add_here("Added on the phone");
+        s.add_there("Added on the PC");
+        let moved = read("mem:old place").unwrap().unwrap();
+        let location = Location::Document { uri: "mem:new place".into(), name: "base.kdbx".into() };
+        s.doc = file("mem:new place");
+        s.doc.upload(&moved, None).unwrap();
+
+        assert!(choose_again(&s.store, location.clone(), None).is_err(), "a merge needs the database unlocked");
+        let key = s.session.read(crate::vault::Vault::snapshot).unwrap().unwrap();
+        assert_eq!(choose_again(&s.store, location.clone(), Some(&key)), Ok(true));
+        assert_eq!(s.store.read(|st| st.remote().unwrap().location.clone()), location);
+        assert!(matches!(s.sync(), Ok(Outcome::Merged(_))));
+        let there = s.titles_there();
+        assert!(there.contains(&"Added on the phone".to_string()) && there.contains(&"Added on the PC".to_string()));
     }
 }

@@ -38,6 +38,8 @@ export function appState(clock = () => Date.now()) {
     query: '',
     /** What the last sync did, as the status line says it. */
     syncLine: '',
+    /** The last sync went wrong. */
+    syncProblem: false,
     /** The last sync asked to sign in to the store again. */
     signInAgain: false,
     /** Why the visible copy was not written at the last sync, if it was not. */
@@ -61,12 +63,17 @@ export function appState(clock = () => Date.now()) {
      *  *Synchronisation* in the spec. */
     linked: () => !!state.database?.cloud,
 
+    /** Whether the database syncs with a file on this phone, which can be
+     *  chosen again. */
+    localFile: () => !!state.database?.syncedWith && !state.linked(),
+
     /** Swipes are on unless the setting turned them off. */
     swipesOn: () => state.settings?.swipes !== false,
 
     /** What a sync did (event `synced`). */
     synced(synced: Synced) {
       state.syncLine = synced.text
+      state.syncProblem = synced.problem
       state.signInAgain = synced.signIn
       state.copyProblem = synced.copyProblem
       state.otherKey = synced.otherKey

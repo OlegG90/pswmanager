@@ -240,6 +240,11 @@ export const api = {
   folderAt: (path: string) => invoke<Picked>('folder_at', { path }),
   /** The database `name` in a browsed folder, synced with it there by its path. */
   openDatabaseAt: (folder: string, name: string) => invoke<Status>('open_database_at', { folder, name }),
+  /** The database's local file, picked again (its access was withdrawn, or it
+   *  was moved): changes waiting here go up to it. Null when cancelled. */
+  chooseFileAgain: () => invoke<Status | null>('choose_file_again'),
+  /** The same, the file `name` in a browsed folder. */
+  chooseFileAgainAt: (folder: string, name: string) => invoke<Status>('choose_file_again_at', { folder, name }),
   createKeyFileAt: (folder: string, name: string) => invoke<Picked>('create_key_file_at', { folder, name }),
   /** Makes a new key file in a picked folder, never over a file already there. */
   createKeyFileIn: (folder: string, name: string) => invoke<Picked>('create_key_file_in', { folder, name }),

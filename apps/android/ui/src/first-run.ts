@@ -3,7 +3,7 @@ import { input, showHide, strengthMeter } from '../../../../src/editor-parts'
 import { masterPasswordProblem, masterRulesTip } from '../../../../src/master-password'
 import { api, type Cloud, type CloudFile, type Picked, type Status } from './api'
 import { app, backBar, iconButton, screen, show, snack } from './page'
-import { browsePhone, onPhone, phoneFolder } from './phone-files'
+import { phoneDatabase, phoneFolder } from './phone-files'
 import { clouds, filesIn, signIn, STORES } from './sync'
 import { unlockScreen } from './unlock'
 
@@ -17,9 +17,8 @@ export function chooseScreen() {
     unlockScreen()
   }
   // Android's file picker, or the phone's folders browsed here (#207).
-  const local = busyButton('Open a local file', 'A .kdbx on this phone or an SD card', async () => opened(await onPhone('Where the database is',
-    (done, picker) => browsePhone({ first: (n) => /\.kdbx$/i.test(n), pick: api.openDatabaseAt, done, picker }),
-    api.openLocalFile)), error.show, 'card')
+  const local = busyButton('Open a local file', 'A .kdbx on this phone or an SD card', async () =>
+    opened(await phoneDatabase('Where the database is', api.openDatabaseAt, api.openLocalFile)), error.show, 'card')
   show([
     el('p', { className: 'muted' }, 'First run'),
     el('h1', {}, 'Choose your database'),

@@ -4,7 +4,7 @@ import { webdavFields } from '../../../../src/webdav-form'
 import { api, type Cloud, type CloudFile, type SignedIn, type Synced } from './api'
 import { listScreen } from './list'
 import { app, backBar, iconButton, screens, sheet, show, snack } from './page'
-import { keyFileChooser, phoneFolder } from './phone-files'
+import { keyFileChooser, phoneDatabase, phoneFolder } from './phone-files'
 
 // The page's side of sync: signing in to a store, Sync now, pull to sync, the
 // status line's sheet, and the key another device changed the database to.
@@ -96,6 +96,20 @@ async function chooseCopyFolder() {
   }
 }
 
+/** Chooses the local file the database syncs with again: Android took the
+ *  access back, or the file was moved. The sync it starts says how it went. */
+export async function chooseFileAgain() {
+  try {
+    const status = await phoneDatabase('Where the database’s file is', api.chooseFileAgainAt, api.chooseFileAgain)
+    if (!status) return
+    app.database = status.database
+    app.syncLine = 'Syncing…'
+    snack(`Syncing with ${status.database?.syncedWith}…`)
+  } catch (e) {
+    snack(String(e))
+  }
+}
+
 /** The toolbar's Sync now; without a store it looks disabled and, tapped, says
  *  where sync is set up. */
 export function syncButton(started: () => void) {
@@ -133,6 +147,10 @@ export function applySync(synced: Synced) {
 const signInButton = (cloud: Cloud, close: () => void) =>
   button('Sign in', 'Sign in again', () => (close(), void signIn(cloud).then(() => api.syncNow(), (e) => snack(String(e)))), 'primary')
 
+/** The button for [chooseFileAgain]; `before` runs first (closes a sheet). */
+export const chooseAgainButton = (before = () => {}) =>
+  button('Choose the file again…', 'When it was moved, or PswManager lost access to it', () => (before(), void chooseFileAgain()))
+
 /** The status line's sheet: what the last sync did, and Sync now with a store linked. */
 export function syncSheet() {
   sheet((close) => [
@@ -150,6 +168,7 @@ export function syncSheet() {
         ]
       : []),
     ...(app.signInAgain && app.database?.cloud ? [signInButton(app.database.cloud, close)] : []),
+    ...(app.localFile() && app.syncProblem ? [chooseAgainButton(close)] : []),
     ...(app.otherKey ? [button('Enter the new key…', 'The master password and / or key file another device changed it to', () => (close(), void otherKeyScreen()), 'primary')] : []),
     ...(app.linked()
       ? [button('Sync now', 'Sync now', () => {
