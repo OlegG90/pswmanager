@@ -308,12 +308,30 @@ mod tests {
         s.doc = file("mem:new place");
         s.doc.upload(&moved, None).unwrap();
 
-        assert!(choose_again(&s.store, location.clone(), None).is_err(), "a merge needs the database unlocked");
-        let key = s.session.read(crate::vault::Vault::snapshot).unwrap().unwrap();
-        assert_eq!(choose_again(&s.store, location.clone(), Some(&key)), Ok(true));
+        // The database locked behind the file picker: the choice holds, and
+        // the merge waits for the unlock.
+        s.session.set(None);
+        assert_eq!(choose_again(&s.store, location.clone(), None), Ok(true));
         assert_eq!(s.store.read(|st| st.remote().unwrap().location.clone()), location);
+        assert_eq!(s.sync(), Ok(Outcome::WaitingForUnlock));
+        let working = s.store.read(|st| st.current.clone()).unwrap();
+        s.session.set(Some(crate::vault::Vault::open(&working, Some("test"), None).unwrap()));
         assert!(matches!(s.sync(), Ok(Outcome::Merged(_))));
         let there = s.titles_there();
         assert!(there.contains(&"Added on the phone".to_string()) && there.contains(&"Added on the PC".to_string()));
+    }
+
+    #[test]
+    fn a_file_on_another_key_is_not_taken_while_unlocked() {
+        use crate::remote::Location;
+        use crate::sync::choose_again;
+        let s = synced("mem:right");
+        let mut other = Vec::new();
+        keepass::Database::new().save(&mut other, keepass::DatabaseKey::new().with_password("other")).unwrap();
+        file("mem:wrong").upload(&other, None).unwrap();
+        let before = s.store.read(|st| st.remote().unwrap().location.clone());
+        let key = s.session.read(crate::vault::Vault::snapshot).unwrap().unwrap();
+        assert!(choose_again(&s.store, Location::Document { uri: "mem:wrong".into(), name: "other.kdbx".into() }, Some(&key)).is_err());
+        assert_eq!(s.store.read(|st| st.remote().unwrap().location.clone()), before);
     }
 }
