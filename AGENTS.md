@@ -34,9 +34,8 @@ a tray app for Windows and an app for Android. The specifications are the source
 
 ## SyncKit
 
-[SyncKit](https://github.com/OlegG90/synckit) is the sync library shared with Book Reader. PswManager
-moves onto it in parts (SyncKit's spec §10: WebDAV and a folder in step 3, the clouds in step 4, with the
-KeePass merge as the app's class A hook). `crates/core` takes it by tag, like Book Reader does. A database
+[SyncKit](https://github.com/OlegG90/synckit) is the sync library shared with Book Reader. `crates/core`
+takes it by tag, like Book Reader does. A database
 in a folder, on a WebDAV server, in a cloud or in an Android document syncs through SyncKit's class A
 (`crates/core/src/file_sync.rs`), with the KeePass merge as the app's hooks; the clouds' stores are
 SyncKit's (`crates/core/src/clouds.rs`), their sign-in still the app's (`oauth.rs`). Android's documents
@@ -48,13 +47,13 @@ go through SyncKit's document store (`crates/core/src/documents.rs`).
   copying its code into the app.
 - When the app needs something SyncKit doesn't give: solve it in the app first, behind SyncKit's
   existing interfaces, with a comment `SYNCKIT-CANDIDATE: <what is missing>`; then file an issue in
-  SyncKit with the *Request from an app* form. Describe the capability, not this app: no databases,
-  entries, KDBX or KeePass in it. Name another app that could use it, or say there is none.
+  SyncKit with the *Feature request* form. Describe the capability, not this app: no databases,
+  entries, KDBX or KeePass in it. Say why the present API does not do it and what the smallest form would be.
 - Don't design SyncKit's API in this repository's PRs. Once SyncKit has a tag with the change, a PR here
-  bumps the tag, removes the workaround and updates this app's row in SyncKit's `docs/consumers.md`.
+  bumps the tag and removes the workaround. SyncKit does not track which apps use it, or on which tag.
 - **Keeping up with SyncKit is this app's work.** SyncKit's CI does not build PswManager, and a new minor
   version (0.x) may break its API. The app stays on its tag until a PR here moves it; that PR makes the
-  changes listed in the *Apps* section of SyncKit's PRs since the old tag. Layouts and credential keys
+  changes listed in the *Compatibility* section of SyncKit's PRs since the old tag. Layouts and credential keys
   already in stores never change without a migration on SyncKit's side.
 
 ## Workflow
