@@ -7,7 +7,7 @@ use crate::dbfile::{hash_hex, sibling, KeyChange, OpenError, Snapshot, REMOTE_BA
 use crate::remote::{revision_of, FileStore, Location, Remote};
 use crate::session::Session;
 use crate::store::{self, Store};
-use crate::sync::{cannot_open, synced, Outcome, SyncError, ATTEMPTS};
+use crate::sync::{cannot_open, synced, Outcome, SyncError};
 use crate::syncs::OTHER_KEY;
 use keepass::Database;
 use std::cell::RefCell;
@@ -16,6 +16,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use synckit::{Engine, FileHooks, Handler, Job, Kind, Link, Local, Merge, Revision, StoreError, Synced, Verdict};
+
+/// How often a pass is decided again when the working copy changes under it.
+const ATTEMPTS: usize = 3;
 
 /// SyncKit's engine for the data folder `dir`: one per folder in the process,
 /// shared by the window and the background upload, so two passes on one

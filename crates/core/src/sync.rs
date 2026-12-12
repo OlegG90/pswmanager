@@ -1,18 +1,16 @@
 //! Keeping the working copy and the remote file in step. At each sync the app
 //! compares both with where the last sync left them: an unchanged side takes
-//! the other's file, and when both changed they are merged. Every store goes
-//! through SyncKit's class A ([crate::file_sync]), which decides the same
-//! way; no store reaches [attempt] here any more.
+//! the other's file, and when both changed they are merged. SyncKit's class A
+//! decides it ([crate::file_sync]); here are the sync state, linking, and what
+//! a sync says.
 
-use crate::dbfile::{hash_hex, same_file, sibling, OpenError, BAK, REMOTE_BAK};
-use crate::encryption::{check_header, TOO_COSTLY};
+use crate::dbfile::{hash_hex, same_file, sibling, BAK, REMOTE_BAK};
+use crate::encryption::check_header;
 use crate::remote::{Location, Remote, RemoteError};
 use crate::session::Session;
 use crate::store::{self, Store};
 use std::fs;
 use std::path::{Path, PathBuf};
-
-pub(crate) const ATTEMPTS: usize = 3;
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
@@ -94,96 +92,7 @@ pub fn sync(remote: &dyn Remote, store: &Store, session: &Session) -> Result<Out
             return Ok(Outcome::Paused);
         }
     }
-    if let Some(file) = remote.file_store()? {
-        return crate::file_sync::sync(&file, remote, store, session);
-    }
-    for _ in 0..ATTEMPTS {
-        if let Some(outcome) = attempt(remote, store, session)? {
-            return Ok(outcome);
-        }
-    }
-    Err(failed("The remote file keeps changing; try again in a moment"))
-}
-
-/// One pass of the decision; `None` when either file changed meanwhile.
-fn attempt(remote: &dyn Remote, store: &Store, session: &Session) -> Result<Option<Outcome>, SyncError> {
-    let (working, state) = synced(store).ok_or_else(|| failed("The database is not synced"))?;
-    let revision = remote.revision()?;
-    let mut outcome = Outcome::UpToDate;
-    if revision != state.revision {
-        if revision.is_none() {
-            // The remote file is gone: the upload below puts it back.
-            update(store, &working, |r| r.revision = None)?;
-        } else {
-            let Ok(Some((since, unsaved))) = session.read(|v| v.snapshot().map(|s| (s, v.has_unsaved()))) else {
-                return Ok(Some(Outcome::WaitingForUnlock));
-            };
-            // A remote file no key here opened is not downloaded again until
-            // it changes or a key is added.
-            if revision.as_deref().is_some_and(|r| since.known_unopened(r)) {
-                return Err(SyncError::OtherKey);
-            }
-            // Nor one refused unopened, whatever the key.
-            if revision.as_deref().is_some_and(|r| since.known_refused(r)) {
-                return Err(cannot_open(TOO_COSTLY));
-            }
-            let changed_here = unsaved || Some(working_hash(&working)?) != state.synced;
-            let (bytes, revision) = remote.download()?;
-            // Deriving the key takes a while: done without holding the database.
-            let (theirs, key_change) = match since.parse(&bytes) {
-                Ok(read) => read,
-                Err(OpenError::OtherKey(_)) => {
-                    since.note_unopened(&revision);
-                    return Err(SyncError::OtherKey);
-                }
-                Err(refused) => {
-                    if refused == OpenError::TooCostly {
-                        since.note_refused(&revision);
-                    }
-                    return Err(cannot_open(refused));
-                }
-            };
-            outcome = match session.with_mut(|v| v.take_remote(&since, theirs, key_change, &bytes, changed_here)) {
-                Ok(Some(taken)) => taken,
-                Ok(None) => return Ok(None),
-                Err(_) if !session.is_unlocked() => return Ok(Some(Outcome::WaitingForUnlock)),
-                Err(message) => return Err(failed(message)),
-            };
-            let merged = matches!(outcome, Outcome::Merged(_));
-            if merged {
-                // What the upload below replaces, in case the merge got it wrong.
-                fs::write(sibling(&working, REMOTE_BAK), &bytes).map_err(|e| failed(format!("Cannot keep the remote copy: {e}")))?;
-            }
-            update(store, &working, |r| {
-                r.revision = Some(revision);
-                if !merged {
-                    r.synced = Some(hash_hex(&bytes)); // the working copy is now exactly the remote file
-                }
-            })?;
-        }
-    }
-
-    // What the working copy has that the remote file lacks goes up.
-    let state = match synced(store) {
-        Some((now, state)) if now == working => state,
-        _ => return Err(failed("Another database was chosen meanwhile")),
-    };
-    let bytes = read_working(&working)?;
-    let hash = hash_hex(&bytes);
-    if state.revision.is_none() || state.synced.as_ref() != Some(&hash) {
-        match remote.upload(&bytes, state.revision.as_deref()) {
-            Ok(revision) => update(store, &working, |r| {
-                r.revision = Some(revision);
-                r.synced = Some(hash);
-            })?,
-            Err(RemoteError::Changed) => return Ok(None),
-            Err(e) => return Err(e.into()),
-        }
-        if outcome == Outcome::UpToDate {
-            outcome = Outcome::Uploaded;
-        }
-    }
-    Ok(Some(outcome))
+    crate::file_sync::sync(&remote.file_store()?, remote, store, session)
 }
 
 /// The working copy and the remote it is synced with, if it is.
@@ -758,79 +667,16 @@ mod tests {
         assert_eq!(phone.sync(), Ok(Outcome::UpToDate));
     }
 
-    #[test]
-    fn a_remote_file_no_key_opens_is_downloaded_again_only_when_it_changes_or_a_key_is_added() {
-        /// Counts the downloads.
-        struct Counting<'a>(&'a Folder, Mutex<usize>);
-        impl Remote for Counting<'_> {
-            fn revision(&self) -> Result<Option<String>, RemoteError> {
-                self.0.revision()
-            }
-            fn download(&self) -> Result<(Vec<u8>, String), RemoteError> {
-                *self.1.lock().unwrap() += 1;
-                self.0.download()
-            }
-            fn upload(&self, bytes: &[u8], expected: Option<&str>) -> Result<String, RemoteError> {
-                self.0.upload(bytes, expected)
-            }
-        }
-        let s = setup();
-        let counting = Counting(&s.remote, Mutex::new(0));
-        let downloads = || *counting.1.lock().unwrap();
-        let phone = DatabaseKey::new().with_password("phone");
-        s.elsewhere_keyed(key(), phone.clone(), |db| db.meta.master_key_changed = Some(keepass::db::Times::now()));
-
-        assert_eq!(sync(&counting, &s.store, &s.session), Err(SyncError::OtherKey));
-        assert_eq!(sync(&counting, &s.store, &s.session), Err(SyncError::OtherKey));
-        assert_eq!(downloads(), 1, "the same revision is not downloaded again");
-
-        // Another upload on that key: a new revision, downloaded once.
-        s.elsewhere_keyed(phone.clone(), phone.clone(), |db| db.root_mut().add_entry().set_unprotected(fields::TITLE, "Added on the phone"));
-        assert_eq!(sync(&counting, &s.store, &s.session), Err(SyncError::OtherKey));
-        assert_eq!(sync(&counting, &s.store, &s.session), Err(SyncError::OtherKey));
-        assert_eq!(downloads(), 2);
-
-        // A key added: downloaded and read with it.
-        s.session.with_mut(|v| v.remember_key(phone.clone())).unwrap();
-        assert!(sync(&counting, &s.store, &s.session).is_ok());
-        assert_eq!(downloads(), 3);
-    }
-
-    #[test]
-    fn a_remote_file_asking_for_too_costly_a_key_derivation_is_refused_and_not_downloaded_again() {
-        /// Counts the downloads.
-        struct Counting<'a>(&'a Folder, Mutex<usize>);
-        impl Remote for Counting<'_> {
-            fn revision(&self) -> Result<Option<String>, RemoteError> {
-                self.0.revision()
-            }
-            fn download(&self) -> Result<(Vec<u8>, String), RemoteError> {
-                *self.1.lock().unwrap() += 1;
-                self.0.download()
-            }
-            fn upload(&self, bytes: &[u8], expected: Option<&str>) -> Result<String, RemoteError> {
-                self.0.upload(bytes, expected)
-            }
-        }
-        let s = setup();
-        s.elsewhere(|db| db.config.kdf_config = keepass::config::DatabaseConfig::default().kdf_config);
-        let planted = crate::encryption::tests::too_costly(&fs::read(&s.remote.path).unwrap());
-        fs::write(&s.remote.path, &planted).unwrap();
-        let counting = Counting(&s.remote, Mutex::new(0));
-        let refused = || Err(cannot_open(TOO_COSTLY));
-
-        assert_eq!(sync(&counting, &s.store, &s.session), refused());
-        assert_eq!(sync(&counting, &s.store, &s.session), refused());
-        assert_eq!(*counting.1.lock().unwrap(), 1, "the same revision is not downloaded again");
-        assert_eq!(fs::read(&s.remote.path).unwrap(), planted, "nor overwritten");
-        assert!(!s.password_here("Mail").is_empty(), "the working copy stays");
-    }
-
     /// The folder as a store that names each version by a strong tag, as a
     /// WebDAV server does, counting the reads of the file.
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    struct Tagged(synckit::Folder, std::sync::Arc<AtomicUsize>);
+    struct Tagged {
+        folder: synckit::Folder,
+        reads: std::sync::Arc<AtomicUsize>,
+        /// What another device writes to the file just before the next upload.
+        raced: Mutex<Option<Vec<u8>>>,
+    }
 
     impl Tagged {
         fn tag(bytes: &[u8]) -> synckit::Revision {
@@ -838,29 +684,33 @@ mod tests {
         }
 
         fn file(setup: &Setup) -> (crate::remote::FileStore, std::sync::Arc<AtomicUsize>) {
+            Tagged::raced(setup, None)
+        }
+
+        fn raced(setup: &Setup, raced: Option<Vec<u8>>) -> (crate::remote::FileStore, std::sync::Arc<AtomicUsize>) {
             let reads = std::sync::Arc::new(AtomicUsize::new(0));
             let folder = synckit::Folder::new(setup.remote.path.parent().unwrap()).unwrap();
-            let store = std::sync::Arc::new(Tagged(folder, reads.clone()));
+            let store = std::sync::Arc::new(Tagged { folder, reads: reads.clone(), raced: Mutex::new(raced) });
             (crate::remote::FileStore { store, path: "base.kdbx".into(), error: crate::remote::remote_error }, reads)
         }
     }
 
     impl synckit::Store for Tagged {
         fn id(&self) -> &'static str {
-            self.0.id()
+            self.folder.id()
         }
         fn label(&self) -> &'static str {
-            self.0.label()
+            self.folder.label()
         }
         fn caps(&self) -> synckit::Caps {
-            self.0.caps()
+            self.folder.caps()
         }
         fn list(&self, dir: &str) -> Result<Vec<synckit::Entry>, synckit::StoreError> {
-            self.0.list(dir)
+            self.folder.list(dir)
         }
         fn get(&self, path: &str) -> Result<(Vec<u8>, synckit::Revision), synckit::StoreError> {
-            self.1.fetch_add(1, Ordering::SeqCst);
-            let (bytes, _) = self.0.get(path)?;
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            let (bytes, _) = self.folder.get(path)?;
             let tag = Tagged::tag(&bytes);
             Ok((bytes, tag))
         }
@@ -869,17 +719,20 @@ mod tests {
                 synckit::Precondition::IfMatch(synckit::Revision::Strong(tag)) => synckit::Precondition::IfMatch(synckit::Revision::Hash(tag.trim_matches('"').into())),
                 other => other,
             };
-            self.0.put(path, data, when)?;
+            if let Some(theirs) = self.raced.lock().unwrap().take() {
+                self.folder.put(path, &theirs, synckit::Precondition::None)?;
+            }
+            self.folder.put(path, data, when)?;
             Ok(Tagged::tag(data))
         }
         fn delete(&self, path: &str, when: synckit::Precondition) -> Result<(), synckit::StoreError> {
-            self.0.delete(path, when)
+            self.folder.delete(path, when)
         }
         fn quota(&self) -> Result<Option<synckit::Quota>, synckit::StoreError> {
-            self.0.quota()
+            self.folder.quota()
         }
         fn revision(&self, path: &str) -> Result<Option<synckit::Revision>, synckit::StoreError> {
-            Ok(self.0.get(path).ok().map(|(bytes, _)| Tagged::tag(&bytes)))
+            Ok(self.folder.get(path).ok().map(|(bytes, _)| Tagged::tag(&bytes)))
         }
     }
 
@@ -923,27 +776,54 @@ mod tests {
     }
 
     #[test]
-    fn an_upload_over_a_file_changed_meanwhile_merges_first() {
-        /// Another device uploads between this device's check and its upload.
-        struct Racing<'a>(&'a Setup, Mutex<bool>);
-        impl Remote for Racing<'_> {
-            fn revision(&self) -> Result<Option<String>, RemoteError> {
-                self.0.remote.revision()
-            }
-            fn download(&self) -> Result<(Vec<u8>, String), RemoteError> {
-                self.0.remote.download()
-            }
-            fn upload(&self, bytes: &[u8], expected: Option<&str>) -> Result<String, RemoteError> {
-                if std::mem::take(&mut *self.1.lock().unwrap()) {
-                    self.0.elsewhere(|db| db.root_mut().add_entry().set_unprotected(fields::TITLE, "Raced in"));
-                }
-                self.0.remote.upload(bytes, expected)
-            }
-        }
+    fn a_remote_file_no_key_opens_is_read_again_when_it_changes() {
         let s = setup();
+        let (file, reads) = Tagged::file(&s);
+        let sync = || crate::file_sync::sync(&file, &s.remote, &s.store, &s.session);
+        assert_eq!(sync(), Ok(Outcome::UpToDate));
+        let phone = DatabaseKey::new().with_password("phone");
+        s.elsewhere_keyed(key(), phone.clone(), |db| db.meta.master_key_changed = Some(keepass::db::Times::now()));
+        assert_eq!(sync(), Err(SyncError::OtherKey));
+        let refused = reads.load(Ordering::SeqCst);
+
+        // Another upload on that key: a new revision, read once.
+        s.elsewhere_keyed(phone.clone(), phone, |db| db.root_mut().add_entry().set_unprotected(fields::TITLE, "Added on the phone"));
+        assert_eq!(sync(), Err(SyncError::OtherKey));
+        assert_eq!(sync(), Err(SyncError::OtherKey));
+        assert_eq!(reads.load(Ordering::SeqCst), refused + 1);
+    }
+
+    #[test]
+    fn a_remote_file_asking_for_too_costly_a_key_derivation_is_refused_and_not_read_again() {
+        let s = setup();
+        let (file, reads) = Tagged::file(&s);
+        let sync = || crate::file_sync::sync(&file, &s.remote, &s.store, &s.session);
+        assert_eq!(sync(), Ok(Outcome::UpToDate));
+        s.elsewhere(|db| db.config.kdf_config = keepass::config::DatabaseConfig::default().kdf_config);
+        let planted = crate::encryption::tests::too_costly(&fs::read(&s.remote.path).unwrap());
+        fs::write(&s.remote.path, &planted).unwrap();
+        let before = reads.load(Ordering::SeqCst);
+        let refused = || Err(cannot_open(crate::encryption::TOO_COSTLY));
+
+        assert_eq!(sync(), refused());
+        assert_eq!(sync(), refused());
+        assert_eq!(reads.load(Ordering::SeqCst), before + 1, "not read again while its tag stays");
+        assert_eq!(fs::read(&s.remote.path).unwrap(), planted, "nor overwritten");
+        assert!(!s.password_here("Mail").is_empty(), "the working copy stays");
+    }
+
+    #[test]
+    fn an_upload_over_a_file_changed_meanwhile_merges_first() {
+        let s = setup();
+        assert_eq!(s.sync(), Ok(Outcome::UpToDate));
+        // Another device uploads between this device's check and its upload.
+        let ours = fs::read(&s.remote.path).unwrap();
+        s.elsewhere(|db| db.root_mut().add_entry().set_unprotected(fields::TITLE, "Raced in"));
+        let theirs = fs::read(&s.remote.path).unwrap();
+        fs::write(&s.remote.path, ours).unwrap();
         s.edit_here("Mail", "from the PC");
-        let racing = Racing(&s, Mutex::new(true));
-        assert!(matches!(sync(&racing, &s.store, &s.session), Ok(Outcome::Merged(_))));
+        let (file, _) = Tagged::raced(&s, Some(theirs));
+        assert!(matches!(crate::file_sync::sync(&file, &s.remote, &s.store, &s.session), Ok(Outcome::Merged(_))));
         assert!(s.remote_titles().contains(&"Raced in".to_string()));
         assert_eq!(s.remote_password("Mail"), "from the PC");
     }
@@ -1132,7 +1012,7 @@ mod tests {
         assert!(crate::dbfile::sibling(&working, crate::dbfile::BAK).exists(), "the copy it replaced is kept");
         assert!(!has_pending(&s.store), "in step with the remote file");
         // A wrong one stays wrong.
-        assert_eq!(Vault::open_current(&s.store, &working, DatabaseKey::new().with_password("other")).err().unwrap(), OpenError::WrongKey);
+        assert_eq!(Vault::open_current(&s.store, &working, DatabaseKey::new().with_password("other")).err().unwrap(), crate::dbfile::OpenError::WrongKey);
     }
 
     #[test]
