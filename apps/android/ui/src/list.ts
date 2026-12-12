@@ -171,7 +171,15 @@ export function listScreen(opened: Listing) {
     list.querySelector(`li[data-id="${CSS.escape(place.id)}"]`)?.scrollIntoView({ block: 'nearest' })
   }
   const readAgain = () => {
-    if (app.listingOld) void api.listing().then((fresh) => ((app.listingOld = false), (listing = fresh), fill()))
+    if (!app.listingOld) return
+    // Before the answer: a sync that changes entries meanwhile asks again.
+    app.listingOld = false
+    void api.listing().then((fresh) => {
+      // Left meanwhile: the next list reads them.
+      if (!list.isConnected) return void (app.listingOld = true)
+      listing = fresh
+      fill()
+    }, () => (app.listingOld = true))
   }
   // A sync may have changed entries while another screen (Settings, say) was open.
   readAgain()
