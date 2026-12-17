@@ -1431,8 +1431,11 @@ button.star[aria-pressed='true'] {
   font: 600 14px/20px var(--font-body);
 }
 
+/* Above everything else that floats: the entry's sticky buttons (z-index 1)
+   and the menus (10) would otherwise cover it. */
 #toast {
   position: fixed;
+  z-index: 20;
   bottom: 24px;
   left: 50%;
   transform: translateX(-50%);
