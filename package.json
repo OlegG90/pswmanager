@@ -11,6 +11,7 @@
     "build:arm64": "npm run build -- --target aarch64-pc-windows-msvc",
     "build:android-web": "tsc --noEmit -p apps/android/ui && vite build --config apps/android/ui/vite.config.ts",
     "test": "vitest run && cargo test",
+    "clean": "npm run cleanup",
     "cleanup": "node tools/cleanup.mjs"
   },
   "devDependencies": {
