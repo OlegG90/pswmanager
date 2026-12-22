@@ -1011,6 +1011,8 @@ working copy has changed since that sync.
   browser. They are kept together in the Windows Credential Manager (the Android Keystore on the phone), and
   only once the server has listed the folder with them, so a wrong server or password is said at once (a
   folder that is not there yet lists as empty, and the first upload makes it).
+  The folder's name may have spaces and letters beyond ASCII, typed as they are or escaped (`My Sync`,
+  `My%20Sync`).
   The databases are the `.kdbx` files in that folder; **Open from WebDAV**, **Upload** and **Link** work as
   for a cloud. It is reached through [SyncKit](https://github.com/OlegG90/synckit)'s WebDAV store: an
   upload is a `PUT` the server refuses unless the file is still at the `ETag` the last sync saw
