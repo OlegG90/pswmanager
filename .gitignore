@@ -12,7 +12,8 @@ __pycache__/
 # ── Local reports: security audits stay on this PC ──
 /docs/security-audit/
 
-# ── Local app data: a development build writes it next to the exe ──
+# ── Local app data: of an app started from target/, and of an exe copied here ──
+/.dev-data/
 /pswm.json
 /icons/
 

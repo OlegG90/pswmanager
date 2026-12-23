@@ -1,7 +1,7 @@
 // `npm run cleanup`: removes what the builds generate, so the checkout holds
 // only the sources again. Dependencies (node_modules, the Python venv of
-// sic2kdbx) and local data (databases, pswm.json, docs/security-audit) stay:
-// they are not rebuilt by a build.
+// sic2kdbx) and local data (databases, pswm.json, .dev-data of an app started
+// from target, docs/security-audit) stay: they are not rebuilt by a build.
 import { rmSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 

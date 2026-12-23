@@ -109,8 +109,8 @@ npm run clean                 # removes builds and generated files (target, dist
 - Building for Windows on ARM64 (this PC's own target, or `build:arm64`) needs LLVM (`winget install
   LLVM.LLVM`): SyncKit brings ring, which compiles C with clang; `.cargo/config.toml` points at it.
 - `npm run clean` (also `cleanup`) removes the list in `tools/cleanup.mjs`. It keeps `node_modules`, the
-  Python venv of `sic2kdbx` and local data in the checkout; what an app started from `target` wrote beside its
-  exe goes with `target`.
+  Python venv of `sic2kdbx` and local data in the checkout, `.dev-data` included: there an app started from
+  `target` keeps its settings.
 - CI (`.github/workflows/ci.yml`) runs `npm run typecheck`, `npm test` and `clippy` on every pull request and
   every push to `main`, and shows that both UIs build again after `npm run clean`; `audit.yml` runs
   `cargo audit` and `npm audit` there and weekly.
