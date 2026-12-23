@@ -3,10 +3,17 @@ use std::path::{Path, PathBuf};
 
 const FILE_NAME: &str = "pswm.json";
 const APP_DIR: &str = "pswmanager";
+/// The folder for the data of an app started from a checkout's `target`.
+const DEV_DATA: &str = ".dev-data";
 
 /// Picks where the state file lives: next to the exe when that folder is
-/// writable (portable mode), otherwise `%APPDATA%\pswmanager`.
+/// writable (portable mode), otherwise `%APPDATA%\pswmanager`. An exe in the
+/// `target` of a checkout uses `.dev-data` at its root, so that `npm run clean`
+/// doesn't take the data with the build.
 pub fn state_file(exe_dir: Option<&Path>, app_data: Option<&Path>) -> PathBuf {
+    if let Some(root) = exe_dir.and_then(checkout_of) {
+        return root.join(DEV_DATA).join(FILE_NAME);
+    }
     match (exe_dir, app_data) {
         (Some(dir), _) if is_writable(dir) => dir.join(FILE_NAME),
         (_, Some(app_data)) => app_data.join(APP_DIR).join(FILE_NAME),
@@ -15,12 +22,19 @@ pub fn state_file(exe_dir: Option<&Path>, app_data: Option<&Path>) -> PathBuf {
     }
 }
 
+/// The root of the checkout that `dir` is a build folder of.
+fn checkout_of(dir: &Path) -> Option<&Path> {
+    dir.ancestors()
+        .filter(|folder| folder.file_name().is_some_and(|name| name == "target"))
+        .find_map(|target| target.parent().filter(|root| root.join("Cargo.toml").is_file()))
+}
+
 /// The state file in a folder given on the command line (`--data-dir`).
 pub fn in_folder(dir: &Path) -> PathBuf {
     dir.join(FILE_NAME)
 }
 
-/// Resolves the state file: next to the running exe or in %APPDATA%.
+/// Resolves the state file of the running exe.
 pub fn resolve_state_file() -> PathBuf {
     let exe_dir = std::env::current_exe()
         .ok()
@@ -59,6 +73,27 @@ mod tests {
         let gone = app_data.path().join("does-not-exist");
         let file = state_file(Some(&gone), Some(app_data.path()));
         assert_eq!(file, app_data.path().join(APP_DIR).join(FILE_NAME));
+    }
+
+    #[test]
+    fn a_build_folder_of_a_checkout_keeps_its_data_at_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_data = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let release = root.join("target").join("release");
+        let cross = root.join("target").join("aarch64-pc-windows-msvc").join("release");
+        for folder in [&release, &cross] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        let place = |exe_dir: &Path| state_file(Some(exe_dir), Some(app_data.path()));
+        // A folder that is only called `target`.
+        assert_eq!(place(&release), release.join(FILE_NAME));
+        fs::write(root.join("Cargo.toml"), "").unwrap();
+        let dev = root.join(".dev-data").join(FILE_NAME);
+        assert_eq!(place(&release), dev);
+        assert_eq!(place(&cross), dev);
+        // An exe copied elsewhere is portable, in the checkout too.
+        assert_eq!(place(root), root.join(FILE_NAME));
     }
 
     #[test]

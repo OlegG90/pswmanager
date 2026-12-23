@@ -1089,7 +1089,8 @@ with code 2.
 - An older state file (one database, a working copy in `sync/`) is read as a list of one; its working
   copy stays where it is and keeps syncing.
 - **Location:** `pswm.json` next to the exe if that folder is writable; otherwise
-  `%APPDATA%\pswmanager\pswm.json`. `--data-dir` overrides both.
+  `%APPDATA%\pswmanager\pswm.json`. An exe in the `target` of a checkout keeps it in `.dev-data` at the
+  checkout's root, so that `npm run clean` leaves it. `--data-dir` overrides all of these.
 
 ## Technology
 
