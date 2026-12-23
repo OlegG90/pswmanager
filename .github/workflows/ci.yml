@@ -38,6 +38,15 @@ jobs:
       # The build of the crates, kept between runs.
       - uses: Swatinem/rust-cache@v2
 
+      - name: TLS is rustls on ring only, on every platform
+        shell: bash
+        run: |
+          tree=$(cargo tree --locked --workspace --target all --prefix none)
+          grep -q '^ring ' <<< "$tree"
+          if grep '^aws-lc' <<< "$tree"; then
+            echo "::error::A dependency brings aws-lc-rs, see ureq in crates/core/Cargo.toml"
+            exit 1
+          fi
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
