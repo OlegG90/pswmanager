@@ -2,7 +2,7 @@
 
 ## Claude Code
 
-- Step 4 of the workflow is `/code-review` against `main`, step 5 is `/simplify`. Their sub-agents run on
+- Step 5 of the workflow is `/code-review` against `main`, step 6 is `/simplify`. Their sub-agents run on
   the `sonnet` model.
 - Sub-agents and parallel sessions never check out or switch branches in a shared checkout; work that
   needs its own branch gets its own worktree.
