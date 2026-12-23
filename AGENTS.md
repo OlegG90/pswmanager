@@ -61,23 +61,27 @@ go through SyncKit's document store (`crates/core/src/documents.rs`).
 Every change goes through a branch and a pull request; nothing is committed to `main` directly.
 
 0. **Record first, then do.** The task has a ticket on the board (below) before the first edit: `todo`, with
-   a description and acceptance criteria. Set it to `progress` before starting. No ticket, no work; a small
-   fix needs one line. Work found on the way gets a ticket of its own.
+   a description and acceptance criteria. Set it to `progress`, with the start date, before starting. No
+   ticket, no work; a small fix needs one line. Work found on the way gets a ticket of its own. Whoever has
+   no access to the board describes the task in an issue or in the pull request instead.
 1. **Requirements.** Work out what changes for the user, what is unclear, and whether it contradicts the
    specs. Ask before writing code. New screens and changed layouts are shown as a mockup first.
 2. **Sync:** `git fetch`, switch to `main`, `git pull --ff-only`. Uncommitted changes in the checkout:
    stop and ask; never stash or discard them silently.
-3. **Branch** from the updated `main`: `feat/…`, `fix/…`, `docs/…`, `chore/…`. When another agent may be
-   working in the same checkout, use a separate `git worktree` instead of switching its branch.
+3. **Branch** from the updated `main`: `feat/…`, `fix/…`, `docs/…`, `chore/…`; `spike/…` for throwaway
+   probes. When another agent may be working in the same checkout, use a separate `git worktree` instead of
+   switching its branch.
 4. **Implement** on that branch, with tests where the core changes, and the specs updated.
+   Check the result in the running app.
 5. **Review** the branch diff for bugs and against the specs, and fix what the review confirms.
+   A change to data, keys or access gets a security review as well.
 6. **Simplify:** a quality pass over the diff, with no change in behaviour.
 7. **Pull request** against `main`, never against another branch: what changed and why, how it was verified
    (tests, and what was checked by hand on which device), what was not, and any breaking change (renamed
-   commands, settings migrations). Reference the issue (`Closes #123`). The checks must be green; a red one
-   is fixed, not bypassed.
+   commands, settings migrations). Reference the issue if there is one (`Closes #123`). The checks must be
+   green; a red one is fixed, not bypassed.
 8. **Merging is the maintainer's call.** After the merge: check that the commit is in `main`, sync it, delete
-   the branch, locally and on GitHub, and set the ticket to `done`.
+   the branch, locally and on GitHub, and set the ticket to `done`, with the end date.
 
 Pull requests of Dependabot need no ticket. They are merged by the maintainer once the checks are green; one
 that needs changes in the code gets a ticket first.
@@ -88,8 +92,7 @@ A milestone closes when the maintainer has walked its scenario in a real build, 
 
 The tickets are in the maintainer's Obsidian vault `myVault`, in Ukrainian, in the folder
 `40 Проєкти/PswManager/Board`; its rules are in the `AGENTS.md` beside it. The board holds the plan and the
-status, GitHub issues describe the larger tasks. Without access to the vault, say in the pull request which
-ticket it needs.
+status, GitHub issues describe the larger tasks.
 
 ## Building and testing
 
