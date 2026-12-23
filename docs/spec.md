@@ -1102,8 +1102,8 @@ with code 2.
   window, tray, hotkey, clipboard, file watching, the Credential Manager, which the core reaches through
   its secret-store hook).
 - **Frontend:** plain TypeScript, no framework.
-- **Crates:** `keepass` (`save_kdbx4`), `zeroize`, `notify`, `zxcvbn`, `totp-lite`; `ureq` (native TLS)
-  for site icons and the cloud APIs; the Windows Credential Manager for tokens; `synckit` (by its tag) for
+- **Crates:** `keepass` (`save_kdbx4`), `zeroize`, `notify`, `zxcvbn`, `totp-lite`; `ureq` (native TLS;
+  on Android rustls on ring) for site icons and the cloud APIs; the Windows Credential Manager for tokens; `synckit` (by its tag) for
   the LAN folder and WebDAV; WebDAV brings rustls on ring, so an ARM64 build needs LLVM's clang
   (`.cargo/config.toml`).
 - **Plugins:** single-instance, global-shortcut, autostart, opener, dialog. Clipboard handling is done in

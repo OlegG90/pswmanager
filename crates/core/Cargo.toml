@@ -41,13 +41,16 @@ uuid = "1"
 zeroize = { workspace = true }
 zxcvbn = { workspace = true }
 
-# TLS: Windows' own (native-tls, so no `ring`, which needs clang on ARM64);
-# on Android rustls with the bundled Mozilla roots (native-tls would need OpenSSL).
+# TLS for the app's own requests: Windows' own (native-tls, with its trust store);
+# on Android rustls with the bundled Mozilla roots (native-tls would need OpenSSL),
+# on ring as in SyncKit: ureq's `rustls` feature would bring aws-lc-rs, so it comes
+# without a provider and `icons.rs` gives it ring.
 [target.'cfg(not(target_os = "android"))'.dependencies]
 ureq = { version = "3.2.1", default-features = false, features = ["native-tls"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-ureq = { version = "3.2.1", default-features = false, features = ["rustls"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 
 [dev-dependencies]
 # Draws the QR codes the tests read back.

@@ -387,8 +387,8 @@ fn icon_agent(timeout: Duration) -> ureq::Agent {
     http_config(timeout, true).max_redirects(0).build().into()
 }
 
-/// The OS's TLS with Windows' own trust store (no `ring`, which needs clang
-/// on ARM64; the default list is not there without webpki-roots).
+/// The OS's TLS with Windows' own trust store (the default list is not there
+/// without webpki-roots).
 #[cfg(not(target_os = "android"))]
 fn tls() -> ureq::tls::TlsConfig {
     ureq::tls::TlsConfig::builder()
@@ -398,11 +398,16 @@ fn tls() -> ureq::tls::TlsConfig {
 }
 
 /// rustls with the bundled Mozilla roots: native TLS on Android would need OpenSSL.
+/// It runs on ring, whatever provider the process has.
+// ring's provider is deprecated for lacking post-quantum key exchange; the app
+// stays on it with SyncKit, as aws-lc-rs would add a C build with cmake.
 #[cfg(target_os = "android")]
+#[allow(deprecated)]
 fn tls() -> ureq::tls::TlsConfig {
     ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
         .root_certs(ureq::tls::RootCerts::WebPki)
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
         .build()
 }
 
