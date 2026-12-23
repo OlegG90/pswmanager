@@ -1,8 +1,9 @@
 # Builds and tests every pull request and push to main, on Windows (the app is
 # Windows-only): the same `npm test` the release runs before it builds
-# (vitest, then cargo test), plus the type check and clippy, which fail on
-# errors only. A green check on a pull request — Dependabot's too — then
-# means it builds and the tests pass.
+# (vitest, then cargo test), plus the type check of both UIs and clippy, which
+# fail on errors only. A green check on a pull request — Dependabot's too — then
+# means it builds and the tests pass. `clean` shows that `npm run clean` removes
+# the builds, keeps local data, and that both UIs build again after it.
 name: CI
 
 on:
@@ -38,6 +39,43 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - run: npm ci
-      - run: npx tsc --noEmit
+      - run: npm run typecheck
       - run: npm test
       - run: cargo clippy --all-targets
+
+  # A job of its own: in `test` it would delete what rust-cache is about to save.
+  clean:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build:web
+      - run: npm run build:android-web
+      # Stand-ins: for what cargo builds, and for the local data a clean must keep
+      # (git ignores it, so `git status` below wouldn't notice it gone).
+      - run: |
+          mkdir -p target docs/security-audit tools/sic2kdbx/.venv
+          touch target/built pswm.json docs/security-audit/kept tools/sic2kdbx/.venv/kept
+          test -d dist && test -d dist-android
+      - run: npm run clean
+      - name: The outputs are gone, the sources, node_modules and local data are not
+        run: |
+          test ! -e dist
+          test ! -e dist-android
+          test ! -e target
+          test -d node_modules
+          test -e pswm.json
+          test -e docs/security-audit/kept
+          test -e tools/sic2kdbx/.venv/kept
+          test -z "$(git status --porcelain)"
+      - run: npm run build:web
+      - run: npm run build:android-web
