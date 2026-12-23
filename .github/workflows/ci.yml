@@ -63,8 +63,8 @@ jobs:
       # Stand-ins: for what cargo builds, and for the local data a clean must keep
       # (git ignores it, so `git status` below wouldn't notice it gone).
       - run: |
-          mkdir -p target .dev-data docs/security-audit tools/sic2kdbx/.venv
-          touch target/built pswm.json .dev-data/pswm.json docs/security-audit/kept tools/sic2kdbx/.venv/kept
+          mkdir -p target .dev-data/release docs/security-audit tools/sic2kdbx/.venv
+          touch target/built pswm.json .dev-data/release/pswm.json docs/security-audit/kept tools/sic2kdbx/.venv/kept
           test -d dist && test -d dist-android
       - run: npm run clean
       - name: The outputs are gone, the sources, node_modules and local data are not
@@ -74,7 +74,7 @@ jobs:
           test ! -e target
           test -d node_modules
           test -e pswm.json
-          test -e .dev-data/pswm.json
+          test -e .dev-data/release/pswm.json
           test -e docs/security-audit/kept
           test -e tools/sic2kdbx/.venv/kept
           test -z "$(git status --porcelain)"

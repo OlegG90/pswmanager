@@ -18,8 +18,9 @@ See [docs/spec.md](docs/spec.md) for the specification and [PRIVACY.md](PRIVACY.
 4. The app lives in the notification area; `Ctrl+Alt+P` shows or hides the window. Settings: `Ctrl+,`.
 
 Settings, the chosen database and cached site icons are kept in `pswm.json` beside the exe when that
-folder is writable (portable), otherwise in `%APPDATA%\pswmanager`. Nothing secret is stored there; a
-cloud sign-in is kept in the Windows Credential Manager.
+folder is writable (portable), otherwise in `%APPDATA%\pswmanager`; a build started from `target`
+keeps them in `.dev-data`. Nothing secret is stored there; a cloud sign-in is kept in the Windows Credential
+Manager.
 
 ```
 pswm [<file.kdbx>] [--data-dir <path>]

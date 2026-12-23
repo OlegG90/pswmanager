@@ -1090,7 +1090,8 @@ with code 2.
   copy stays where it is and keeps syncing.
 - **Location:** `pswm.json` next to the exe if that folder is writable; otherwise
   `%APPDATA%\pswmanager\pswm.json`. An exe in the `target` of a checkout keeps it in `.dev-data` at the
-  checkout's root, so that `npm run clean` leaves it. `--data-dir` overrides all of these.
+  checkout's root, each build in a folder of its own (`.dev-data/release`), so that `npm run clean` leaves
+  it. `--data-dir` overrides all of these.
 
 ## Technology
 

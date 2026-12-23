@@ -7,12 +7,11 @@ const APP_DIR: &str = "pswmanager";
 const DEV_DATA: &str = ".dev-data";
 
 /// Picks where the state file lives: next to the exe when that folder is
-/// writable (portable mode), otherwise `%APPDATA%\pswmanager`. An exe in the
-/// `target` of a checkout uses `.dev-data` at its root, so that `npm run clean`
-/// doesn't take the data with the build.
+/// writable (portable mode), otherwise `%APPDATA%\pswmanager`. A build
+/// folder of a checkout has its data elsewhere, see `dev_folder`.
 pub fn state_file(exe_dir: Option<&Path>, app_data: Option<&Path>) -> PathBuf {
-    if let Some(root) = exe_dir.and_then(checkout_of) {
-        return root.join(DEV_DATA).join(FILE_NAME);
+    if let Some(dir) = exe_dir.and_then(dev_folder) {
+        return dir.join(FILE_NAME);
     }
     match (exe_dir, app_data) {
         (Some(dir), _) if is_writable(dir) => dir.join(FILE_NAME),
@@ -22,11 +21,16 @@ pub fn state_file(exe_dir: Option<&Path>, app_data: Option<&Path>) -> PathBuf {
     }
 }
 
-/// The root of the checkout that `dir` is a build folder of.
-fn checkout_of(dir: &Path) -> Option<&Path> {
+/// The data folder of a build folder of a checkout: `.dev-data/debug` at the
+/// checkout's root for `target/debug`, so that `npm run clean` doesn't take the
+/// data with the build. `None` for any other folder.
+fn dev_folder(dir: &Path) -> Option<PathBuf> {
     dir.ancestors()
         .filter(|folder| folder.file_name().is_some_and(|name| name == "target"))
-        .find_map(|target| target.parent().filter(|root| root.join("Cargo.toml").is_file()))
+        .find_map(|target| {
+            let root = target.parent().filter(|root| root.join("Cargo.toml").is_file())?;
+            Some(root.join(DEV_DATA).join(dir.strip_prefix(target).ok()?))
+        })
 }
 
 /// The state file in a folder given on the command line (`--data-dir`).
@@ -89,9 +93,10 @@ mod tests {
         // A folder that is only called `target`.
         assert_eq!(place(&release), release.join(FILE_NAME));
         fs::write(root.join("Cargo.toml"), "").unwrap();
-        let dev = root.join(".dev-data").join(FILE_NAME);
-        assert_eq!(place(&release), dev);
-        assert_eq!(place(&cross), dev);
+        // Each build has its own.
+        let dev = root.join(DEV_DATA);
+        assert_eq!(place(&release), dev.join("release").join(FILE_NAME));
+        assert_eq!(place(&cross), dev.join("aarch64-pc-windows-msvc").join("release").join(FILE_NAME));
         // An exe copied elsewhere is portable, in the checkout too.
         assert_eq!(place(root), root.join(FILE_NAME));
     }
