@@ -319,9 +319,10 @@ pub(crate) fn decode_hex(value: &str) -> Option<Vec<u8>> {
 /// Base32 as people paste it: any case, with spaces or dashes, padded or not.
 /// Bits left over after the last whole byte are dropped, whatever they are.
 fn decode_secret(secret: &str) -> Result<Zeroizing<Vec<u8>>, String> {
-    let mut clean: Zeroizing<String> = Zeroizing::new(
-        secret.chars().filter(|c| !c.is_whitespace() && *c != '-' && *c != '=').collect::<String>().to_ascii_uppercase(),
-    );
+    // Room for the filling below as well: a string that grows leaves a copy of
+    // the secret behind.
+    let mut clean = Zeroizing::new(String::with_capacity(secret.len() + 7));
+    clean.extend(secret.chars().filter(|c| !c.is_whitespace() && *c != '-' && *c != '=').map(|c| c.to_ascii_uppercase()));
     // The decoder refuses left-over bits and lengths no encoder produces, so
     // it gets whole groups of eight, filled up with zeros (`A`).
     let length = clean.len() * 5 / 8;
