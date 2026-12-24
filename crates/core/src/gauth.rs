@@ -192,7 +192,7 @@ fn uri(account: &Account, title: &str, user: &str) -> Result<String, String> {
     };
     let digits = if account.digits == 2 { "8" } else { "6" };
     let hotp = account.kind == 1;
-    let secret = Zeroizing::new(base32::encode(base32::Alphabet::Rfc4648 { padding: false }, &account.secret));
+    let secret = Zeroizing::new(base32::RFC4648_NOPAD.encode(&account.secret));
     let mut url = url::Url::parse(if hotp { "otpauth://hotp/" } else { "otpauth://totp/" }).expect("constant URL");
     url.set_path(&match (title.is_empty(), user.is_empty()) {
         (false, false) => format!("{title}:{user}"),

@@ -222,7 +222,7 @@ impl Totp {
 
     /// The secret in base32, unpadded.
     pub fn base32(&self) -> Zeroizing<String> {
-        Zeroizing::new(base32::encode(base32::Alphabet::Rfc4648 { padding: false }, &self.secret))
+        Zeroizing::new(base32::RFC4648_NOPAD.encode(&self.secret))
     }
 
     /// An `otpauth://totp/` URI without a label, the defaults left out.
@@ -317,14 +317,24 @@ pub(crate) fn decode_hex(value: &str) -> Option<Vec<u8>> {
 }
 
 /// Base32 as people paste it: any case, with spaces or dashes, padded or not.
+/// Bits left over after the last whole byte are dropped, whatever they are.
 fn decode_secret(secret: &str) -> Result<Zeroizing<Vec<u8>>, String> {
-    let clean: Zeroizing<String> = Zeroizing::new(
-        secret.chars().filter(|c| !c.is_whitespace() && *c != '-' && *c != '=').collect::<String>().to_ascii_uppercase(),
-    );
-    match base32::decode(base32::Alphabet::Rfc4648 { padding: false }, &clean) {
-        Some(bytes) if !bytes.is_empty() => Ok(Zeroizing::new(bytes)),
-        _ => Err("The TOTP secret is not valid base32".into()),
+    // Room for the filling below as well: a string that grows leaves a copy of
+    // the secret behind.
+    let mut clean = Zeroizing::new(String::with_capacity(secret.len() + 7));
+    clean.extend(secret.chars().filter(|c| !c.is_whitespace() && *c != '-' && *c != '=').map(|c| c.to_ascii_uppercase()));
+    // The decoder refuses left-over bits and lengths no encoder produces, so
+    // it gets whole groups of eight, filled up with zeros (`A`).
+    let length = clean.len() * 5 / 8;
+    while !clean.len().is_multiple_of(8) {
+        clean.push('A');
     }
+    let mut bytes = Zeroizing::new(base32::RFC4648_NOPAD.decode(&clean).unwrap_or_default());
+    bytes.truncate(length);
+    if bytes.is_empty() {
+        return Err("The TOTP secret is not valid base32".into());
+    }
+    Ok(bytes)
 }
 
 /// What the editor stores in `otp`: a URI or a KeeOtp string kept as typed
@@ -536,6 +546,25 @@ mod tests {
         assert!(Totp::parse("not base32!").is_err());
         assert!(Totp::parse("otpauth://hotp/x?secret=JBSWY3DP").is_err());
         assert!(Totp::parse("otpauth://totp/x").is_err());
+    }
+
+    #[test]
+    fn drops_the_bits_after_the_last_whole_byte() {
+        for (secret, bytes) in [
+            ("MZXW6YQ", "foob"),
+            // The same with left-over bits that are not zero.
+            ("MZXW6YR", "foob"),
+            ("MZXW6YR=", "foob"),
+            // Lengths no encoder produces: 3, 6 and 9 symbols.
+            ("MZX", "f"),
+            ("MZXW6Y", "foo"),
+            ("MZXW6YTBO", "fooba"),
+        ] {
+            assert_eq!(decode_secret(secret).unwrap().as_slice(), bytes.as_bytes(), "{secret}");
+        }
+        for secret in ["", "M", "MZXW6YTB1", "MZXW6Yé"] {
+            assert!(decode_secret(secret).is_err(), "{secret}");
+        }
     }
 
     #[test]
