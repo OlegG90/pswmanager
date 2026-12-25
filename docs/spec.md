@@ -1072,6 +1072,89 @@ store sets it up too):
 change made in Keepass2Android must merge back without loss — for a local file and through each supported
 store. This is checked before every release.
 
+### Syncing with every connected service (planned)
+
+**Not in the app yet.** The app syncs a database with one store, as described above. This section says what
+replaces that, and wins over it where they differ; when it is built, the two become one. The screens are in
+[design/sync-every-service.html](design/sync-every-service.html).
+
+**Every database syncs with every connected service**, at the moments in *When it syncs*. A service is a
+place that holds databases for the app: a cloud account, the WebDAV folder, a LAN folder (any number of
+them, each a service of its own). Services belong to the app, not to one database; each has the state, the
+status and the errors of its own, and one that is offline, turned off or waits for a sign-in never holds up
+the others.
+
+- **One database is one file in each service, under the same name everywhere:** its *sync name*. That is the
+  local file's name when the database first syncs, or the remote file's name for one already synced or
+  opened from a store. *Rename file…* does not change it, as now: other devices look for the file by that name.
+- A service may hold several databases, each under a name of its own. A database syncs only with the file of
+  its name; the app never touches the other files there.
+- Two databases in the list cannot share a sync name (compared without regard to case). The one that came
+  second does not sync, and says so, until its file is renamed; that gives it its sync name.
+- **Sync this database** (on by default) keeps one database out of it: its files in the services stay as they are.
+
+**Joining a service.** The first time a database meets a service (the service was connected, or the database
+added), and only while the database is unlocked, the app looks there for the file of its sync name. Until the
+question a row asks is answered, nothing is written to that service; the others go on.
+
+| What is there | What happens |
+|---|---|
+| no such file | the database is uploaded as a new file |
+| the same database, on the same key | merged, without asking |
+| a file on another key | its key is asked for once. If it is the same database, it is merged and the newer key stays (*Changing the master password or key file → With sync*); if not, the next row |
+| another database | asked: **merge both**, or **replace the older one** |
+| two files of that name (Google Drive allows it) | the service stops with both listed, until one is renamed or deleted there |
+
+- **The same database** means the same root group UUID: renaming the file or changing its key keeps it, and two
+  databases made apart differ in it even under one name. It is compared only when joining. After two databases
+  are merged, the result keeps the UUID of the one on this device, so that the next service is not asked about.
+- **The key is not known:** *Not now* leaves the service waiting, with *Enter key…* beside its status. The file can
+  still be replaced by this device's database, but not merged or taken: a file that cannot be read never replaces
+  the local one.
+- **Which one is older:** once both are open, by their newest change. While the other file cannot be opened, by
+  its date in the service, when the service gives one (SyncKit's listings do not yet); with neither, the app says
+  that it cannot tell and suggests nothing. The person always sees both files and can choose the other way.
+- **Choose another file…** (on a service's row) joins with a file of another name: one on another key is always
+  asked about (*merge both* or *replace the older one*); one on the same key goes by the table. The result is
+  written under the sync name. The app then asks whether to delete the file of the old name, and leaves it
+  unless told to: another device or app may still use it, and one that syncs with it would upload it again.
+
+**Copies.** Before a merge or a replacement the remote file is kept as `<name>.kdbx.<service>.remote.bak`
+(`base.kdbx.dropbox.remote.bak`), so that one service's copy does not take another's place; a local file that is
+replaced is kept as `<name>.kdbx.bak`.
+
+**Keeping the services in step.**
+
+- The decision table above is applied to each service on its own, with its own last revision and hash. A pass
+  that changed the working copy makes the services done before it due again, in the same sync.
+- **Two equal versions:** devices that reached different services make files that hold the same data and differ
+  in their bytes, and would go on swapping them for ever. When neither version has anything the other lacks and
+  both are on the same key, the one with the smaller SHA-256 is kept, on every device.
+- **A key change** goes to every service. One out of reach keeps the file on the old key, which the old password
+  still opens, until it is reached; its status says that the new key is not there yet.
+- **Quit** uploads to every service at once, within the 10 s there are now; one that does not answer takes no time
+  from the others.
+- Traffic grows with the services: a change uploads the whole file to each.
+
+**Status.** The line sums the services up; clicking it opens the list with each one's own.
+
+| Services | Status |
+|---|---|
+| all in step | *Synced 12:04* |
+| some out of reach | *Synced with 2 of 3 — NAS offline* |
+| one needs the person | *Google Drive: sign in again*, or *NAS: another database is there* |
+| none reached | *Changes waiting — offline* |
+
+**Settings → Sync** lists the services with their status and *Sync now*, and has **Connect a service…**, which says
+that every database will be kept there. **Disconnect…** replaces *Stop syncing*: it signs out and forgets the
+service for all databases and leaves the files there; when a database has changes the service lacks, it says so
+first. A service stays connected when no database uses it. One that is connected cannot be turned off in *Modules*.
+
+**After the update** each database keeps the store it syncs with, and that store becomes a service. Before
+anything goes anywhere new, the app shows once which database will go to which service: **Start**, or **Later**,
+which leaves everything as it was and asks again at the next unlock. An older state file, with one remote
+file per database, is read as a list of one.
+
 ## Command line
 
 ```

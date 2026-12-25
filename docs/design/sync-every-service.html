@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Syncing with every connected service</title>
+<!-- Static mockups for docs/spec.md, "Syncing with every connected service". All data is made up. -->
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:32px;background:#d9d9d9;color:#1b1b1b;font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+h1{font-size:28px;margin:0 0 4px}h2{font-size:20px;margin:40px 0 16px}h3{font-size:14px;margin:0 0 8px}
+.board{display:flex;flex-wrap:wrap;gap:32px;align-items:flex-start}
+.board>section{max-width:100%}
+.note{max-width:640px;margin:8px 0 0;color:#444;font-size:13px}
+/* Windows: the WinUI 3 look of winui3/ */
+.win{width:760px;max-width:100%;background:#f9f9f9;border:1px solid #c8c8c8;border-radius:8px;padding:24px 28px;--accent:#005fb8;--text2:#5d5d5d}
+.dlg{width:480px;box-shadow:0 8px 24px rgba(0,0,0,.18);background:#fff}
+.title{font-size:20px;font-weight:600;margin:0 0 4px}
+.cap{font-size:12px;color:var(--text2)}
+.grp{font-weight:600;margin:20px 0 8px}
+.card{display:flex;align-items:center;gap:14px;min-height:64px;padding:10px 16px;margin-bottom:4px;background:#fff;border:1px solid #e5e5e5;border-radius:6px}
+.tx{flex:1;min-width:0;display:flex;flex-direction:column}
+.dot{width:10px;height:10px;border-radius:50%;flex:none}
+.ok{background:#0f7b0f}.wait{background:#9d5d00}.bad{background:#c42b1c}
+.badt{color:#c42b1c}.waitt{color:#8a5200}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 12px;border:1px solid #e5e5e5;border-bottom-color:#c4c4c4;border-radius:4px;background:#fff;white-space:nowrap}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.btns{display:flex;justify-content:flex-end;gap:8px;margin-top:20px;flex-wrap:wrap}
+.sw{width:40px;height:20px;border-radius:10px;background:var(--accent);position:relative;flex:none}
+.sw::after{content:"";position:absolute;right:4px;top:5px;width:10px;height:10px;border-radius:50%;background:#fff}
+.files{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:16px 0}
+.file{border:1px solid #e5e5e5;border-radius:6px;padding:12px;display:flex;flex-direction:column;gap:2px}
+.tag{align-self:flex-start;font-size:12px;font-weight:600;color:var(--accent)}
+.opt{display:flex;gap:10px;padding:10px 12px;border:1px solid #e5e5e5;border-radius:6px;margin-bottom:6px}
+.opt.sel{border-color:var(--accent)}
+.rd{width:18px;height:18px;border-radius:50%;border:1px solid #868686;flex:none;margin-top:1px}
+.sel .rd{border:5px solid var(--accent)}
+.field{height:32px;border:1px solid #e5e5e5;border-bottom-color:var(--accent);border-radius:4px;padding:5px 10px;margin:12px 0 0;color:var(--text2)}
+table{border-collapse:collapse;width:100%;margin:14px 0}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #e5e5e5;vertical-align:top}th{font-weight:600}
+.line{display:flex;align-items:center;gap:10px;padding:8px 12px;background:#fff;border:1px solid #e5e5e5;border-radius:6px;margin-bottom:4px}
+/* Android: the Classical look of android/ */
+.ph{width:384px;max-width:100%;height:700px;background:#faf8f4;border:7px solid #171614;border-radius:24px;overflow:hidden;display:flex;flex-direction:column;font-family:system-ui,sans-serif;color:#201d18;--accent:#7a4b12;--text2:#625c52}
+.ph .bar{height:60px;flex:none;display:flex;align-items:center;gap:14px;padding:0 16px;font-size:20px;font-weight:600}
+.ph .body{flex:1;padding:0 16px 16px;display:flex;flex-direction:column;overflow:hidden}
+.ph .row{display:flex;align-items:center;gap:12px;min-height:60px;padding:8px 0;border-bottom:1px solid #dcd6ca}
+.ph .big{height:48px;display:flex;align-items:center;justify-content:center;border:1px solid var(--accent);border-radius:4px;color:var(--accent);font-weight:600;font-size:16px;margin-top:12px;flex:none}
+.ph .big.quiet{border-color:transparent}
+.ph .status{min-height:44px;flex:none;display:flex;align-items:center;gap:8px;padding:0 16px;border-top:1px solid #dcd6ca;font-size:13px;color:var(--text2)}
+.ph .sec{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--accent);margin:16px 0 4px}
+.ph .shade{flex:1;background:rgba(0,0,0,.45)}
+.ph .sheet{background:#faf8f4;border-radius:16px 16px 0 0;padding:20px 16px;flex:none}
+.ph .opt,.ph .file{border-color:#dcd6ca;border-radius:4px}.ph .opt.sel{border-color:var(--accent)}
+</style>
+</head>
+<body>
+<h1>Syncing with every connected service</h1>
+<p class="note">Mockups for <code>docs/spec.md</code> and <code>docs/spec-android.md</code>. Not in the app yet; the spec wins where they differ.</p>
+
+<h2>Windows</h2>
+<div class="board">
+
+<section><h3>W1 · Settings → Sync</h3>
+<div class="win">
+  <div class="title">Sync</div>
+  <div class="cap">Every database is kept in every service connected here.</div>
+  <div class="grp">This database</div>
+  <div class="card"><div class="tx"><span>Sync this database</span><span class="cap">Personal.kdbx, under this name in every service</span></div><span>On</span><span class="sw" role="img" aria-label="On"></span></div>
+  <div class="grp">Services</div>
+  <div class="card"><span class="dot ok"></span><div class="tx"><span>Dropbox</span><span class="cap">Synced 12:04</span></div><span class="btn">Choose another file…</span><span class="btn">Disconnect…</span></div>
+  <div class="card"><span class="dot wait"></span><div class="tx"><span>Folder \\nas\share\Passwords</span><span class="cap waitt">Offline since 09:40 — 2 changes waiting</span></div><span class="btn">Choose another file…</span><span class="btn">Disconnect…</span></div>
+  <div class="card"><span class="dot bad"></span><div class="tx"><span>Google Drive</span><span class="cap badt">Sign in again — 2 changes waiting</span></div><span class="btn pri">Sign in</span><span class="btn">Disconnect…</span></div>
+  <div class="card"><span class="dot bad"></span><div class="tx"><span>WebDAV https://nas.local:5006/PswManager</span><span class="cap badt">Another database is there under this name</span></div><span class="btn pri">Decide…</span><span class="btn">Disconnect…</span></div>
+  <div style="display:flex;gap:8px;margin-top:12px"><span class="btn">Connect a service…</span><span class="btn">Sync now</span></div>
+  <div class="grp">Checking</div>
+  <div class="card"><div class="tx"><span>Check for remote changes</span><span class="cap">While the database is unlocked</span></div><span class="btn">5 min ▾</span></div>
+</div></section>
+
+<section><h3>W2 · The status in the window</h3>
+<div class="win dlg">
+  <div class="line"><span class="dot ok"></span>Synced 12:04</div>
+  <div class="line"><span class="dot ok"></span>Merged 3 entries from Dropbox at 12:04</div>
+  <div class="line"><span class="dot wait"></span>Synced with 2 of 3 — NAS offline</div>
+  <div class="line"><span class="dot bad"></span>Google Drive: sign in again</div>
+  <div class="line"><span class="dot bad"></span>WebDAV: another database is there</div>
+  <div class="line"><span class="dot wait"></span>Changes waiting — offline</div>
+</div>
+<p class="note">One line sums the services up. Clicking it opens W1.</p></section>
+
+<section><h3>W3 · The file there has another key</h3>
+<div class="win dlg">
+  <div class="title">Personal.kdbx in Dropbox has another password</div>
+  <div>If the master password was changed on another device, enter the new one. The database is then merged and the newer password stays.</div>
+  <div class="field">Master password of that file</div>
+  <div style="margin-top:10px;color:var(--accent)">Use a key file…</div>
+  <div class="btns"><span class="btn" style="margin-right:auto">I don't know it…</span><span class="btn">Not now</span><span class="btn pri">Continue</span></div>
+</div>
+<p class="note"><i>I don't know it…</i> opens W5. <i>Not now</i> leaves only this service waiting.</p></section>
+
+<section><h3>W4 · Another database is there</h3>
+<div class="win dlg">
+  <div class="title">Another database is in WebDAV</div>
+  <div>It has the same file name, but it was made separately from yours.</div>
+  <div class="files">
+    <div class="file"><b>On this PC</b><span>Personal.kdbx</span><span class="cap">214 entries</span><span class="cap">Changed 24.12.2026 21:15</span><span class="tag">Newer</span></div>
+    <div class="file"><b>In WebDAV</b><span>Personal.kdbx</span><span class="cap">38 entries</span><span class="cap">Changed 03.02.2026 10:02</span></div>
+  </div>
+  <div class="opt"><span class="rd"></span><div class="tx"><span>Merge both</span><span class="cap">All entries of the two go into one database, in every service</span></div></div>
+  <div class="opt sel"><span class="rd"></span><div class="tx"><span>Replace the older one, in WebDAV</span><span class="cap">A copy of it stays on this PC: Personal.kdbx.webdav.remote.bak</span></div></div>
+  <div class="opt"><span class="rd"></span><div class="tx"><span>Replace the newer one, on this PC</span><span class="cap">It then goes to every service; a copy stays: Personal.kdbx.bak</span></div></div>
+  <div class="btns"><span class="btn">Not now</span><span class="btn pri">Replace</span></div>
+</div></section>
+
+<section><h3>W5 · Its password is not known</h3>
+<div class="win dlg">
+  <div class="title">The file in Dropbox cannot be opened</div>
+  <div>Without its password it cannot be merged or used here. You can only replace it.</div>
+  <div class="files">
+    <div class="file"><b>On this PC</b><span>Personal.kdbx</span><span class="cap">Changed 24.12.2026 21:15</span></div>
+    <div class="file"><b>In Dropbox</b><span>Personal.kdbx</span><span class="cap">1.2 MB</span><span class="cap waitt">Date not known: it may be newer</span></div>
+  </div>
+  <div class="cap">A copy of the file from Dropbox stays on this PC: Personal.kdbx.dropbox.remote.bak</div>
+  <div class="btns"><span class="btn" style="margin-right:auto">Replace the file in Dropbox</span><span class="btn">Enter a password</span><span class="btn pri">Not now</span></div>
+</div></section>
+
+<section><h3>W6 · A file of another name was chosen</h3>
+<div class="win dlg">
+  <div class="title">Delete Old passwords.kdbx from Dropbox?</div>
+  <div>It is merged, and the database is now Personal.kdbx there, as in the other services. Another device or app may still use the old file; one that syncs with it would upload it again.</div>
+  <div class="btns"><span class="btn">Delete it</span><span class="btn pri">Leave it</span></div>
+</div></section>
+
+<section><h3>W7 · Once, after the update</h3>
+<div class="win dlg" style="width:560px">
+  <div class="title">Databases now sync with every service</div>
+  <div>Each database used to sync with one service. From now on it is kept in all that are connected:</div>
+  <table><tr><th>Database</th><th>Syncs now with</th><th>Will also go to</th></tr>
+  <tr><td>Personal.kdbx</td><td>Dropbox</td><td>Folder \\nas\share\Passwords</td></tr>
+  <tr><td>Work.kdbx</td><td>Folder \\nas\share\Passwords</td><td>Dropbox</td></tr></table>
+  <div class="cap">Each one joins when it is next unlocked. To keep a database out, turn off Sync this database in its settings.</div>
+  <div class="btns"><span class="btn">Later</span><span class="btn pri">Start</span></div>
+</div></section>
+</div>
+
+<h2>Android</h2>
+<div class="board">
+
+<section><h3>A1 · Settings → Sync</h3>
+<div class="ph"><div class="bar"><span>‹</span>Settings</div><div class="body">
+  <div class="sec">Services</div>
+  <div class="row"><span class="dot ok"></span><div class="tx"><span>Dropbox</span><span class="cap">Synced 12:04</span></div><span>›</span></div>
+  <div class="row"><span class="dot wait"></span><div class="tx"><span>WebDAV</span><span class="cap waitt">Offline — changes waiting</span></div><span>›</span></div>
+  <div class="row"><span class="dot bad"></span><div class="tx"><span>Google Drive</span><span class="cap badt">Sign in again</span></div><span>›</span></div>
+  <div class="big">Connect a service…</div>
+  <div class="big">Sync now</div>
+  <div class="sec">This database</div>
+  <div class="row"><div class="tx"><span>Sync this database</span><span class="cap">Personal.kdbx in every service</span></div><span class="sw" role="img" aria-label="On"></span></div>
+  <div class="row"><div class="tx"><span>Copy on this phone</span><span class="cap">Documents/PswManager</span></div><span>›</span></div>
+  <div class="row"><div class="tx"><span>Check for changes</span><span class="cap">While the app is in front and unlocked</span></div><span>5 min</span></div>
+</div></div>
+<p class="note" style="max-width:384px">A service's row opens its sheet: <i>Choose another file…</i>, <i>Sign in</i> and <i>Disconnect…</i></p></section>
+
+<section><h3>A2 · The Sync sheet</h3>
+<div class="ph"><div class="shade"></div><div class="sheet">
+  <b style="font-size:18px">Synced with 2 of 3</b>
+  <div class="row"><span class="dot ok"></span><div class="tx"><span>Dropbox</span><span class="cap">Merged 3 entries at 12:04</span></div></div>
+  <div class="row"><span class="dot ok"></span><div class="tx"><span>OneDrive</span><span class="cap">Synced 12:04</span></div></div>
+  <div class="row"><span class="dot wait"></span><div class="tx"><span>WebDAV</span><span class="cap waitt">Offline — changes waiting</span></div></div>
+  <div class="big">Sync now</div>
+</div><div class="status"><span class="dot wait"></span>Synced with 2 of 3 — WebDAV offline</div></div></section>
+
+<section><h3>A3 · Another database is there</h3>
+<div class="ph"><div class="shade"></div><div class="sheet">
+  <b style="font-size:18px">Another database is in WebDAV</b>
+  <div class="files">
+    <div class="file"><b>On this phone</b><span class="cap">214 entries</span><span class="cap">24.12.2026 21:15</span><span class="tag">Newer</span></div>
+    <div class="file"><b>In WebDAV</b><span class="cap">38 entries</span><span class="cap">03.02.2026 10:02</span></div>
+  </div>
+  <div class="opt"><span class="rd"></span><div class="tx"><span>Merge both</span><span class="cap">Into one database, in every service</span></div></div>
+  <div class="opt sel"><span class="rd"></span><div class="tx"><span>Replace the older one, in WebDAV</span><span class="cap">A copy of it stays in the app</span></div></div>
+  <div class="opt"><span class="rd"></span><div class="tx"><span>Replace the newer one, on this phone</span><span class="cap">A copy of it stays in the app</span></div></div>
+  <div class="big">Replace</div><div class="big quiet">Not now</div>
+</div></div></section>
+
+<section><h3>A4 · Once, after the update</h3>
+<div class="ph"><div class="shade"></div><div class="sheet">
+  <b style="font-size:18px">Your database now syncs with every service</b>
+  <p style="margin:8px 0">Personal.kdbx syncs with Dropbox. It will also be kept in:</p>
+  <div class="row"><span>OneDrive</span></div><div class="row"><span>WebDAV</span></div>
+  <div class="big">Start</div><div class="big quiet">Later</div>
+</div></div></section>
+</div>
+</body>
+</html>

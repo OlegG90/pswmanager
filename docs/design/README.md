@@ -14,6 +14,8 @@ prototypes, not app code: nothing here is built or shipped.
   editor with the generator, settings and password health. `src/style.css` takes its colours, controls
   and layout from here. Open them in a browser like the prototype (they load `../support.js`); all data in
   them is made up.
+- `sync-every-service.html` — static mockups of syncing with every connected service (planned, `docs/spec.md`),
+  for Windows and Android on one page; it loads nothing else.
 - `android/` — the Android mockups in the same design system, for the phone app (see its README).
 
 What the app took from the prototype: the screens and what is on them — the unlock screen, vault,
