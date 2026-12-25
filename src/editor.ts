@@ -119,7 +119,7 @@ export async function openEditor(container: HTMLElement, options: EditorOptions)
     generatePassword: api.generatePassword,
     showError,
   })
-  const { title, username, password, url, otp, tags, star, expires, notes, fieldList, files, strength, generator } = fields
+  const { title, username, password, url, otp, tags, star, expires, notes, fieldList, passkey, files, strength, generator } = fields
   const neverExpires = button('Never', 'Does not expire', () => (expires.value = ''), 'ghost')
   const icon = iconPicker(data.icon, options.autoIcon, (message) => showError(message))
 
@@ -173,6 +173,7 @@ export async function openEditor(container: HTMLElement, options: EditorOptions)
     fieldList,
     fieldNameList(fieldList),
     button('+ Add field', 'Add a field', () => fieldList.append(fieldRow()), 'ghost add-field'),
+    ...(passkey ? [el('h3', {}, 'Passkey'), passkey] : []),
     ...(options.template ? [] : [el('h3', {}, 'Files'), files.element]),
     el('h3', {}, 'Auto-Type'),
     row('', autoType.on),

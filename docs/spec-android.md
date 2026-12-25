@@ -235,7 +235,7 @@ As in the mockups `2a`–`5a`.
   JSON is handed to the system's content URI and never written anywhere else or logged. Nothing in the
   database changes.
 - **Entry view** (Back returns to the list where it was, with the entry in view, after an edit too while
-  the entry is still listed, #228): title, tags shown as chips (the Favorite star remains separate), user name, password (masked), TOTP with its countdown, URL, notes, additional attributes (protected ones masked), attachments, when the entry was last changed, and **History (N)**
+  the entry is still listed, #228): title, tags shown as chips (the Favorite star remains separate), user name, password (masked), TOTP with its countdown, URL, notes, a passkey as one line (`spec.md` *Editing*), additional attributes (protected ones masked), attachments, when the entry was last changed, and **History (N)**
   (stage A2). Each line ends in its commands as icons, as in the mockups: **copy**, the **eye** to show a
   secret (crossed out to hide it again), and **open** (the URL or a further URL `KP2A_URL_n` in the browser, as *Web addresses* in spec.md says, an attachment in another
   app); tapping a value copies it too. A snackbar confirms the copy and says when the clipboard clears.
@@ -259,7 +259,7 @@ As in the mockups `2a`–`5a`.
 - **Theme:** light or dark, or as the system is set (the default).
 - **Editor** (stage A2): as in `spec.md` *Editing*: title, user name, password with the generator and the
   strength indicator, URL, notes, tags as chips, favorite, expiry date, TOTP secret, additional attributes,
-  files (saved with the entry). The scan button by the TOTP secret reads a QR code from a PNG or JPEG picked
+  the passkey behind its **Edit passkey**, files (saved with the entry). The scan button by the TOTP secret reads a QR code from a PNG or JPEG picked
   with Android's picker (a screenshot of the site's code; no permission is asked), as `spec.md` *QR code*
   says (#279), or with the **camera** (#280); a sheet asks which. Showing a password or TOTP secret is the eye, a field's *protected* switch a padlock (closed when protected), as in the entry view. A full screen, each label above its field; the toolbar has ← (cancel; it asks before discarding changes,
   as Back does) and ✓ (save, then the entry is shown). A new blank entry is in the top group, with the

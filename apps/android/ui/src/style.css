@@ -968,6 +968,29 @@ button.chip.icon.state[aria-pressed="true"] {
   color: var(--color-neutral-700);
 }
 
+/* The passkey: its name and the button that opens its fields. */
+.passkey-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.passkey-name span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.passkey-warning {
+  margin: 8px 0 0;
+  color: var(--color-error);
+  font-size: 14px;
+}
+
+.passkey .fields:focus {
+  outline: none;
+}
+
 .editor > button.link {
   align-self: flex-start;
 }

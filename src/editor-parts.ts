@@ -1,7 +1,7 @@
 /** Parts of the entry editor that PswManager for Windows and for Android share. */
 import { isTotpLayoutField, type Attachment, type EntryData, type FieldData, type FileChange, type GeneratorOptions, type StagedFile, type Strength } from './api'
 import { button, el } from './dom'
-import { dateOf, formatSize, formatTags, keep, parseTags, singleLine, startOfDay, textareaLines, trimmedLine } from './entry-text'
+import { dateOf, formatSize, formatTags, keep, parseTags, passkeyShown, singleLine, startOfDay, textareaLines, trimmedLine } from './entry-text'
 import { FAVORITE } from './search'
 import { iconAction, icon, protectedIcon, shownIcon } from './icons'
 
@@ -226,6 +226,29 @@ export function readField(row: HTMLElement): FieldData {
   }
 }
 
+/**
+ * The entry's passkey in the editor, from its attributes: its name and a
+ * button. Only the button makes the attributes editable (and removable), as a
+ * change to them can end signing in with the passkey; until then `value`
+ * gives them back as they were.
+ */
+export function passkeyEditor(fields: FieldData[]) {
+  let rows: HTMLElement | null = null
+  const unlock = button('Edit passkey', 'Make the passkey\'s fields editable', () => {
+    rows = el('div', { className: 'fields', tabIndex: -1 }, ...fields.map((f) => fieldRow(f)))
+    unlock.remove()
+    element.append(el('p', { className: 'passkey-warning' }, 'Changing these fields can break signing in with this passkey.'), rows)
+    // The button had the focus and is gone.
+    rows.focus()
+  })
+  const element = el('div', { className: 'passkey' },
+    el('div', { className: 'passkey-name' }, el('span', {}, passkeyShown(fields)?.text ?? ''), unlock))
+  return { element, value: () => (rows ? readFields(rows) : fields) }
+}
+
+/** The fields of the rows (`fieldRow`) in `list`, as they are now. */
+const readFields = (list: HTMLElement) => [...list.querySelectorAll<HTMLDivElement>('.field-row')].map(readField)
+
 /** The editor's inputs, as both apps have them. */
 export interface EditorInputs {
   title: HTMLInputElement
@@ -238,6 +261,8 @@ export interface EditorInputs {
   starred: () => boolean
   /** The additional fields' rows (`fieldRow`). */
   fieldList: HTMLElement
+  /** The passkey's attributes (see [passkeyEditor]); none without a passkey. */
+  passkey: () => FieldData[]
   /** A date input: a day. */
   expires: HTMLInputElement
 }
@@ -261,7 +286,7 @@ export function collectEntry(data: EntryData, inputs: EditorInputs): EntryData {
     otp: keep(data.otp, inputs.otp.value.trim(), trimmedLine),
     // Typing the tag Favorite stars the entry.
     tags: keep(data.tags, withStar(typedTags, inputs.starred() || typedTags.includes(FAVORITE), data.tags), (t) => parseTags(formatTags(t))),
-    fields: [...inputs.fieldList.querySelectorAll<HTMLDivElement>('.field-row')].map(readField),
+    fields: [...readFields(inputs.fieldList), ...inputs.passkey()],
     expires: expires === expiryDay ? data.expires : expires ? startOfDay(expires) : null,
   }
 }

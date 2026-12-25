@@ -1,6 +1,6 @@
 /** How tags, dates and sizes are written in one line of text. */
 
-import { OTP, PASSWORD, URL_FIELD, USERNAME } from './api'
+import { isPasskeyField, OTP, PASSKEY_SITE, PASSKEY_USERNAME, PASSWORD, URL_FIELD, USERNAME, type Difference, type Field } from './api'
 
 export const formatTags = (tags: string[]) => tags.join(', ')
 
@@ -72,6 +72,30 @@ export function beforeExtension(name: string): number {
  *  the others (a protected one, or a version's difference) gets its label. */
 const LABELS: Record<string, string> = { Title: 'Title', [USERNAME]: 'User name', [PASSWORD]: 'Password', [URL_FIELD]: 'URL', Notes: 'Notes', [OTP]: 'TOTP' }
 export const labelOf = (field: string) => LABELS[field] ?? field
+
+/** What the entry's passkey is shown by, and the field that says it (to copy):
+ *  its user name, else its site, else that there is one. Its other attributes
+ *  are never shown. Null without a passkey. */
+export function passkeyShown(fields: Pick<Field, 'name' | 'value' | 'protected'>[]): { text: string; field: string | null } | null {
+  if (!fields.some((f) => isPasskeyField(f.name))) return null
+  for (const name of [PASSKEY_USERNAME, PASSKEY_SITE]) {
+    const text = fields.find((f) => f.name === name && !f.protected)?.value
+    if (text) return { text, field: name }
+  }
+  return { text: 'Kept in this entry', field: null }
+}
+
+/** Changed fields in one line, a passkey's attributes named once: `Password, Passkey`. */
+export const formatChanged = (names: string[]) => [...new Set(names.map((n) => (isPasskeyField(n) ? 'Passkey' : n)))].join(', ')
+
+/** A version's differences, a passkey's attributes as one: it differs (which
+ *  of them does is not said), or the entry, whose fields are `now`, has no
+ *  passkey any more. */
+export function passkeyAsOne(differs: Difference[], now: Pick<Field, 'name'>[]): Difference[] {
+  const others = differs.filter((d) => !isPasskeyField(d.name))
+  if (others.length === differs.length) return differs
+  return [...others, { name: 'Passkey', current: null, protected: now.some((f) => isPasskeyField(f.name)) }]
+}
 
 export const titleOf = (entry: { title: string }) => entry.title || '(no title)'
 

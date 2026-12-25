@@ -1,4 +1,4 @@
-import { OTP, PASSWORD, URL_FIELD, USERNAME, type Entry, type MergePreview, type Similar, type SimilarCriteria } from './api'
+import { isPasskeyField, OTP, PASSWORD, URL_FIELD, USERNAME, type Entry, type MergePreview, type Similar, type SimilarCriteria } from './api'
 import { el } from './dom'
 import { labelOf, titleOf } from './entry-text'
 
@@ -96,7 +96,6 @@ export function leaveSite(container: HTMLElement, section: HTMLElement, none: ()
 export const similarHint = (entry: Entry) => [entry.username, entry.url].filter(Boolean).join(' · ')
 
 const MASK = '••••••••'
-const PASSKEY = 'KPEX_PASSKEY_'
 
 /**
  * The kept entry as the merge would leave it (`preview`): what the entry view
@@ -115,9 +114,9 @@ export function mergedCard(preview: MergePreview, icon: Node): HTMLElement {
   if (entry.hasPassword) lines.push(line(labelOf(PASSWORD), MASK, isNew(PASSWORD)))
   if (entry.url) lines.push(line(labelOf(URL_FIELD), entry.url, isNew(URL_FIELD)))
   if (entry.otp) lines.push(line(labelOf(OTP), MASK, isNew(OTP)))
-  if (entry.passkey) lines.push(line('Passkey', 'Passkey', added.fields.some((f) => f.startsWith(PASSKEY))))
+  if (entry.passkey) lines.push(line('Passkey', 'Passkey', added.fields.some(isPasskeyField)))
   if (entry.notes) lines.push(line('Notes', entry.notes, isNew('Notes')))
-  for (const field of entry.fields.filter((f) => f.name !== OTP && !f.name.startsWith(PASSKEY))) {
+  for (const field of entry.fields.filter((f) => f.name !== OTP && !isPasskeyField(f.name))) {
     lines.push(line(field.name, field.protected ? MASK : (field.value ?? ''), isNew(field.name)))
   }
   if (entry.tags.length) {

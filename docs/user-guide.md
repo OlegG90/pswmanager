@@ -132,6 +132,8 @@ stay out of Windows' clipboard history and cloud clipboard.
   the current code with a countdown.
 - **Extra fields**: add your own (a PIN, a security question…); the padlock hides a field like a
   password.
+- **Passkey**: an entry shows it as one line, by its user name. In the editor its fields stay closed until
+  you press **Edit passkey**: changing them can break signing in with it.
 - **Files**: attach a file (up to 20 MB) with the paperclip. In the entry, **open** shows it in its usual
   app and **save** writes a copy where you choose. Programs and scripts are never opened, only saved.
 - **Icon**: by default the site's own icon; you can pick one of the app's icons or your own picture.
@@ -441,6 +443,8 @@ values). Open one to look at it and copy from it. Restoring an old version is do
 - In the editor you set: title, user name, password, web address, notes, **tags** (type one, or pick one
   you already use), favorite, **expiry date**, **one-time code** secret, **extra fields** (the padlock hides
   a field like a password; the eye shows it) and **files**.
+- **Passkey**: an entry shows it as one line, by its user name. Its fields open for editing only with
+  **Edit passkey**: changing them can break signing in with it.
 - **Password generator**: by the password field; length and kinds of characters, 20 characters without
   look-alikes by default. A strength meter shows how good the password is.
 - **One-time code**: paste the site's secret, or use the **scan** button: **the camera** (Android asks

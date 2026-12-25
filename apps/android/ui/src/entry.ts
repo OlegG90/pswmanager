@@ -1,6 +1,6 @@
-import { OTP, PASSWORD, URL_FIELD, USERNAME } from '../../../../src/api'
+import { isPasskeyField, OTP, PASSWORD, URL_FIELD, USERNAME } from '../../../../src/api'
 import { button, el } from '../../../../src/dom'
-import { formatDateTime, formatSize, labelOf, splitCode, titleOf } from '../../../../src/entry-text'
+import { formatChanged, formatDateTime, formatSize, labelOf, passkeyAsOne, passkeyShown, splitCode, titleOf } from '../../../../src/entry-text'
 import { shownIcon } from '../../../../src/icons'
 import { FAVORITE } from '../../../../src/search'
 import { api, type EntryDetail, type Listing, type Version } from './api'
@@ -72,7 +72,10 @@ function entryLines(entry: EntryDetail, version: number | null): [Node[], () => 
   if (entry.url) {
     rows.push(line('URL', entry.url, copy(URL_FIELD), entry.link ? opens() : []))
   }
-  for (const field of entry.fields.filter((f) => f.name !== OTP)) {
+  // A passkey is one line, whichever attributes it is kept in.
+  const passkey = passkeyShown(entry.fields)
+  if (passkey) rows.push(line('Passkey', passkey.text, passkey.field ? copy(passkey.field) : null))
+  for (const field of entry.fields.filter((f) => f.name !== OTP && !isPasskeyField(f.name))) {
     const label = labelOf(field.name)
     if (field.protected) rows.push(secretLine(id, label, field.name, version))
     else if (field.value) rows.push(line(label, field.value, copy(field.name), field.link ? opens(field.name) : []))
@@ -162,7 +165,7 @@ async function historyScreen(entry: EntryDetail, listing: Listing) {
   const items = versions.map((v, i) => {
     const item = el('li', { tabIndex: 0 }, el('span', {},
       el('b', {}, savedAt(v)),
-      el('small', {}, v.changed.length ? `then changed: ${v.changed.join(', ')}` : 'nothing shown changed after it')))
+      el('small', {}, v.changed.length ? `then changed: ${formatChanged(v.changed)}` : 'nothing shown changed after it')))
     item.addEventListener('click', () => void versionScreen(entry, listing, i))
     return item
   })
@@ -186,7 +189,7 @@ async function versionScreen(entry: EntryDetail, listing: Listing, index: number
   }
   const [rows] = entryLines(at, index)
   if (at.differs.length) {
-    rows.push(el('h2', {}, 'The entry now'), ...at.differs.map((d) =>
+    rows.push(el('h2', {}, 'The entry now'), ...passkeyAsOne(at.differs, entry.fields).map((d) =>
       el('div', { className: 'line' }, el('span', {}, el('small', {}, labelOf(d.name)),
         el('span', {}, d.protected ? 'differs (not shown)' : d.current ?? 'not in the entry now')))))
   }

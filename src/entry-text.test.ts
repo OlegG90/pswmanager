@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dateOf, formatSize, formatTags, keep, parseTags, singleLine, startOfDay, textareaLines } from './entry-text'
+import { dateOf, formatChanged, formatSize, formatTags, keep, parseTags, passkeyAsOne, passkeyShown, singleLine, startOfDay, textareaLines } from './entry-text'
 
 describe('entry text', () => {
   it('keeps originals the editor only reformatted', () => {
@@ -18,6 +18,32 @@ describe('entry text', () => {
     expect(dateOf(startOfDay('2030-01-02'))).toBe('2030-01-02')
     expect(new Date(startOfDay('2030-01-02')).getHours()).toBe(0)
     expect(dateOf(new Date(2030, 11, 31, 23, 59).toISOString())).toBe('2030-12-31')
+  })
+
+  it('shows a passkey by its user name, else its site, never a protected value', () => {
+    const user = { name: 'KPEX_PASSKEY_USERNAME', value: 'alice', protected: false }
+    const site = { name: 'KPEX_PASSKEY_RELYING_PARTY', value: 'shop.example', protected: false }
+    const key = { name: 'KPEX_PASSKEY_PRIVATE_KEY_PEM', value: 'secret', protected: true }
+    expect(passkeyShown([key, site, user])).toEqual({ text: 'alice', field: user.name })
+    expect(passkeyShown([key, site, { ...user, value: '' }])).toEqual({ text: 'shop.example', field: site.name })
+    expect(passkeyShown([key, site, { ...user, protected: true }])).toEqual({ text: 'shop.example', field: site.name })
+    expect(passkeyShown([key])).toEqual({ text: 'Kept in this entry', field: null })
+    expect(passkeyShown([{ name: 'PIN', value: '1234', protected: false }])).toBeNull()
+  })
+
+  it('names a changed passkey once', () => {
+    expect(formatChanged(['Password', 'KPEX_PASSKEY_CREDENTIAL_ID', 'KPEX_PASSKEY_USERNAME', 'Tags'])).toBe('Password, Passkey, Tags')
+  })
+
+  it('makes a passkey one difference: changed, or none now', () => {
+    const pin = { name: 'PIN', current: null, protected: true }
+    const user = { name: 'KPEX_PASSKEY_USERNAME', current: null, protected: false }
+    const key = { name: 'KPEX_PASSKEY_PRIVATE_KEY_PEM', current: null, protected: true }
+    expect(passkeyAsOne([pin], [key])).toEqual([pin])
+    expect(passkeyAsOne([user, pin, key], [user, key])).toEqual([pin, { name: 'Passkey', current: null, protected: true }])
+    // Only its user name was removed: the entry still has the passkey.
+    expect(passkeyAsOne([user], [key])).toEqual([{ name: 'Passkey', current: null, protected: true }])
+    expect(passkeyAsOne([user, key], [pin])).toEqual([{ name: 'Passkey', current: null, protected: false }])
   })
 
   it('writes file sizes', () => {
