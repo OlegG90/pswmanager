@@ -433,10 +433,10 @@ fn is_tag(tag: &str) -> bool {
     folder || crate::remote::store_plugins().iter().any(|plugin| plugin.id() == tag)
 }
 
-/// The suffixes of what is kept beside a database file: its previous version
-/// and the remote files' copies.
-pub fn kept_beside(path: &Path) -> Vec<String> {
-    let mut kept = vec![BAK.to_string(), REMOTE_BAK.to_string()];
+/// A database file and what is kept beside it, by their suffixes: the file
+/// itself (none), its previous version and the remote files' copies.
+pub fn with_kept(path: &Path) -> Vec<String> {
+    let mut kept = vec![String::new(), BAK.to_string(), REMOTE_BAK.to_string()];
     let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
     let beside = path.parent().and_then(|dir| fs::read_dir(dir).ok()).into_iter().flatten().flatten();
     kept.extend(beside.filter_map(|file| {
@@ -466,9 +466,9 @@ pub fn rename(from: &Path, to: &Path) -> Result<(), String> {
     if !from.is_file() {
         return Err(format!("{} is not on this PC: open the database first (a synced one is downloaded again)", from.display()));
     }
-    let pairs: Vec<(PathBuf, PathBuf)> = std::iter::once(String::new())
-        .chain(kept_beside(from))
-        .map(|suffix| (sibling(from, &suffix), sibling(to, &suffix)))
+    let pairs: Vec<(PathBuf, PathBuf)> = with_kept(from)
+        .iter()
+        .map(|suffix| (sibling(from, suffix), sibling(to, suffix)))
         .filter(|(old, _)| old.exists())
         .collect();
     if let Some((_, taken)) = pairs.iter().find(|(old, new)| new.exists() && !same_file(old, new)) {

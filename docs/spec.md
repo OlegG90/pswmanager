@@ -1167,10 +1167,12 @@ question a row asks is answered, nothing is written to that service; the others 
 - **A key change** goes to every service. One out of reach keeps the file on the old key, which the old password
   still opens, until it is reached; its status says that the new key is not there yet. The key can be changed as
   long as one service synced first and none has a file on a key not known here. Unlocking a locked device with a
-  key its copy does not open (*Locked meanwhile*) tries the changed file of each service; a change not
-  sent yet stops only a service that lacks it.
-- **A working copy that is gone** is downloaded from the first service that gives it; the others may hold changes
-  that one never got, so the next sync merges them.
+  key its copy does not open (*Locked meanwhile*) tries the changed file of each service, first one that has
+  every change made here; only a change that no service has makes it wait for the old key.
+- **A working copy taken from one service** (by such an unlock, or downloaded again because it was gone) never
+  just replaces the others' files: they may hold changes that one never got, or be on a newer key than the one it
+  opened with (someone who knows an old key could have put it there). The next sync reads and merges them,
+  and asks once for the key of those it does not open.
 - **Quit** uploads to every service at once, within the 10 s there are now; one that does not answer takes no time
   from the others.
 - Traffic grows with the services: a change uploads the whole file to each.

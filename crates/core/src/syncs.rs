@@ -27,9 +27,9 @@ pub struct Report {
     /// The remote file opens with a key this phone does not know: another
     /// device changed it, and the page offers to enter it.
     pub other_key: bool,
-    /// Some service is in step with the database.
+    /// A change that needs the services in step first cannot go on ([Pass::refused]).
     #[serde(skip)]
-    pub in_step: bool,
+    pub refused: bool,
 }
 
 impl Report {
@@ -43,7 +43,7 @@ impl Report {
             sign_in: pass.sign_in(),
             copy_problem: None,
             other_key: pass.other_key(),
-            in_step: pass.in_step() > 0,
+            refused: pass.refused().is_some(),
         }
     }
 
@@ -146,14 +146,15 @@ impl Syncs {
 
     /// Syncs now with `once`, waiting for it: before a change the remote file
     /// must be in step with (a new key: after it, the remote file, still on
-    /// the old key, opens no more). Refused while a sync runs, and when it
-    /// does not settle in any service (one out of reach is synced later); `sync_after` as [Syncs::while_not_syncing].
+    /// the old key, opens no more). Refused while a sync runs, and when the
+    /// sync does not allow it ([Pass::refused]); `sync_after` as
+    /// [Syncs::while_not_syncing].
     pub fn first(&self, once: impl FnOnce() -> bool, sync_after: impl FnOnce()) -> Result<(), String> {
         let settled = self.while_not_syncing(|| Ok(once()), sync_after)?;
         match self.last() {
             Some(last) if last.other_key => Err(OTHER_KEY.into()),
-            Some(last) if last.in_step => Ok(()),
-            _ if settled => Ok(()),
+            Some(last) if !last.refused => Ok(()),
+            None if settled => Ok(()),
             last => Err(format!("The database could not sync first ({})", last.map(|s| s.text).unwrap_or_default())),
         }
     }
@@ -230,7 +231,7 @@ mod tests {
     }
 
     fn report(other_key: bool) -> Report {
-        Report { text: "Offline".into(), problem: true, changed: false, sign_in: false, copy_problem: None, other_key, in_step: false }
+        Report { text: "Offline".into(), problem: true, changed: false, sign_in: false, copy_problem: None, other_key, refused: true }
     }
 
     #[test]

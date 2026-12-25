@@ -64,8 +64,8 @@ pub(crate) fn text(env: &Env, value: &JString) -> Result<String, String> {
     value.try_to_string(env).map_err(|e| e.to_string())
 }
 
-/// Whether the upload is settled in every service ([sync::settled]): WorkManager tries again
-/// only when it is not.
+/// Whether the upload is settled in every service (`Pass::settled`):
+/// WorkManager tries again only when it is not.
 ///
 /// Without the app the work has its own `Store` on the state file. Should the
 /// app start in this process meanwhile, both write the file whole; the

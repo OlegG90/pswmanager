@@ -75,7 +75,7 @@ pub(crate) trait Exporter: Send + Sync {
 /// A store a synced database lives in besides this device (a folder, Dropbox,
 /// Google Drive, OneDrive, a platform document): it lists, creates and opens
 /// the remote files. The core owns the sync decision, merge, the
-/// `.bak`/`.remote.bak` copies, the working-copy hash, background uploads
+/// `.bak`/`.<service>.remote.bak` copies, the working-copy hash, background uploads
 /// without the key, and where tokens are kept; a store plugin owns
 /// `id/list/create/open`, its OAuth provider and its capabilities.
 pub(crate) trait StorePlugin: Send + Sync {

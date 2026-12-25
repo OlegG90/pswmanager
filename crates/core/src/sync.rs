@@ -215,7 +215,7 @@ pub enum LinkChoice {
     /// The remote file replaces the local one (kept as `.bak`; needs the
     /// database unlocked).
     UseRemote,
-    /// The local file replaces the remote one (kept as `.remote.bak`).
+    /// The local file replaces the remote one (kept as `.<service>.remote.bak`).
     KeepLocal,
 }
 
@@ -350,58 +350,77 @@ pub fn take_remote_with_key(store: &Store, working: &Path, key: &keepass::Databa
     }
     drop(found);
     let behind = behind(&known);
-    let mut waits = false;
-    let opened = changed.into_iter().find(|(location, (bytes, _))| {
-        let opens = check_header(bytes).is_ok() && keepass::Database::parse(bytes, key.clone()).is_ok();
-        // It lacks a change made here: another service may have it already.
-        let lacks = opens && behind.contains(location);
-        waits |= lacks;
-        opens && !lacks
-    });
-    let Some((location, (bytes, revision))) = opened else {
-        if !waits {
-            return Ok(RemoteKey::NotThere);
+    let mut opened = None;
+    for (location, file) in changed {
+        if check_header(&file.0).is_err() || keepass::Database::parse(&file.0, key.clone()).is_err() {
+            continue;
         }
+        // One that has every change made here is taken before one that lacks some.
+        let lacks = behind.contains(&location);
+        opened = Some((location, file));
+        if !lacks {
+            break;
+        }
+    }
+    let Some((location, (bytes, revision))) = opened else { return Ok(RemoteKey::NotThere) };
+    // What this copy has and that file lacks is lost only when no service has it.
+    if behind.len() == known.syncing().len() {
         return Err("This key opens the remote file, but this device has changes not sent yet, which only the old master password or key file opens: unlock with that first, and the new key is asked for then".into());
-    };
+    }
     fs::copy(working, sibling(working, BAK)).map_err(|e| format!("Cannot keep this device's copy: {e}"))?;
-    // Both sides are this file now: SyncKit links them anew. The other
-    // services lack it, and the next sync sends it or merges what they have.
-    crate::file_sync::forget(store, working, &location);
+    link_anew(store, working)?;
     store::write_atomically(working, &bytes).map_err(|e| format!("Cannot write the working copy: {e}"))?;
-    update(store, working, &location, |r| {
-        r.revision = Some(revision);
-        r.synced = Some(hash_hex(&bytes));
-    })
-    .map_err(|e| match e {
+    taken_from(store, working, store::Remote { location, revision: Some(revision), synced: Some(hash_hex(&bytes)) })?;
+    Ok(RemoteKey::Taken)
+}
+
+/// Links the database at `working` anew with every remote file it has, before
+/// one of them becomes the working copy: the others may hold what that one
+/// lacks, or be on a newer key than the one it opened with, so the next sync
+/// reads and merges them and never just writes over them.
+fn link_anew(store: &Store, working: &Path) -> Result<(), String> {
+    let mut locations = Vec::new();
+    store
+        .update(|s| {
+            let known = s.databases.iter_mut().find(|d| d.file == working);
+            for remote in known.into_iter().flat_map(|d| d.remotes_mut()) {
+                (remote.revision, remote.synced) = (None, None);
+                locations.push(remote.location.clone());
+            }
+        })
+        .map_err(|e| format!("Cannot save the sync state: {e}"))?;
+    locations.iter().for_each(|location| crate::file_sync::forget(store, working, location));
+    Ok(())
+}
+
+/// The working copy is the remote file `from` now, just written there.
+fn taken_from(store: &Store, working: &Path, from: store::Remote) -> Result<(), String> {
+    let location = from.location.clone();
+    update(store, working, &location, |remote| *remote = from).map_err(|e| match e {
         SyncError::Failed(message) => message,
         other => format!("{other:?}"),
-    })?;
-    Ok(RemoteKey::Taken)
+    })
 }
 
 /// Downloads the working copy again when it is missing (deleted, or a new PC
 /// with a copied state file), so unlocking has a file to open: from the first
-/// service that gives it. The others may hold changes that one never got, so
-/// they are linked anew, and the next sync merges them.
+/// service that gives it.
 pub fn ensure_working_copy(store: &Store) -> Result<(), String> {
     let Some(known) = store.read(|s| s.current().cloned()) else { return Ok(()) };
     let (working, remotes) = (&known.file, known.syncing());
     if remotes.is_empty() || working.exists() {
         return Ok(());
     }
-    let mut failure = None;
-    let given = remotes.iter().find_map(|r| download_into(working, r.location.clone()).map_err(|e| failure.get_or_insert(e).clone()).ok());
-    let Some(given) = given else { return Err(failure.unwrap_or_default()) };
-    remotes.iter().for_each(|r| crate::file_sync::forget(store, working, &r.location));
-    store
-        .update(|s| {
-            let known = s.databases.iter_mut().find(|d| d.file == *working);
-            for remote in known.into_iter().flat_map(|d| d.remotes_mut()) {
-                *remote = if remote.location == given.location { given.clone() } else { store::Remote { location: remote.location.clone(), revision: None, synced: None } };
-            }
-        })
-        .map_err(|e| format!("Cannot save the sync state: {e}"))
+    link_anew(store, working)?;
+    let mut failure = String::new();
+    for remote in remotes {
+        match download_into(working, remote.location.clone()) {
+            Ok(given) => return taken_from(store, working, given),
+            Err(e) if failure.is_empty() => failure = e,
+            Err(_) => {}
+        }
+    }
+    Err(failure)
 }
 
 /// What a sync with the file at `location` did, for the window's status line,

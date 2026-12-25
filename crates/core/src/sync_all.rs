@@ -124,12 +124,15 @@ pub fn sync_all(store: &Store, session: &Session) -> Pass {
     let working = &known.file;
     let mut pass = Pass::over(known.syncing().iter().map(|r| r.location.clone()));
     let mut due: Vec<usize> = (0..pass.services.len()).collect();
-    for _ in 0..ROUNDS {
+    for left in (0..ROUNDS).rev() {
         round(store, session, working, &mut pass, &due);
         let behind = store.read(|s| s.databases.iter().find(|d| d.file == *working).map(behind)).unwrap_or_default();
         due = (0..pass.services.len()).filter(|&at| in_step(&pass.services[at].result) && behind.contains(&pass.services[at].location)).collect();
         if due.is_empty() {
             break;
+        }
+        if left == 0 {
+            due.iter().for_each(|&at| pass.keep(at, Err(SyncError::Failed("The database keeps changing; try again in a moment".into()))));
         }
     }
     pass
@@ -275,11 +278,8 @@ mod tests {
     fn with_no_service_in_reach_the_changes_wait() {
         let s = three();
         s.device.edit_here("Mail", "changed here");
-        (0..3).rev().for_each(|at| {
-            if at > 0 {
-                s.reach(at, false);
-            }
-        });
+        s.reach(2, false);
+        s.reach(1, false);
         // The first folder holds the other two: it goes last.
         fs::rename(s.paths[0].parent().unwrap(), s.device.store.dir().join("away")).unwrap();
         let pass = s.sync();
@@ -406,6 +406,11 @@ mod tests {
             let vault = Vault::open_current(&s.device.store, &s.working(), new()).unwrap();
             s.device.session.set(Some(vault));
             s.reach(if at == 1 { 2 } else { 1 }, true);
+            // The others are on the key this device no longer knows: asked for once.
+            let pass = s.sync();
+            assert_eq!(results(&pass).iter().filter(|r| ***r == Err(SyncError::OtherKey)).count(), 2, "{pass:?}");
+            s.device.session.with_mut(|v| v.remember_key(key())).unwrap();
+            crate::sync::check_again(&s.device.store);
             s.sync();
             assert!(s.titles().contains(&"Added there".to_string()));
             assert!(s.paths.iter().all(|path| Vault::open(path, Some("new"), None).is_ok()));
@@ -414,9 +419,44 @@ mod tests {
     }
 
     #[test]
-    fn a_change_not_sent_keeps_a_new_key_out_only_where_it_is_missing() {
+    fn unlocking_with_an_old_key_from_one_service_never_writes_over_the_others() {
+        let s = three();
+        let old = fs::read(&s.paths[1]).unwrap();
+        s.device.session.with_mut(|v| v.change_key((Some("test"), None), Some("new"), None)).unwrap();
+        s.sync();
+        s.assert_settled();
+        let theirs = fs::read(&s.paths[0]).unwrap();
+        // Someone with the old key puts a file on it into the second service.
+        fs::write(&s.paths[1], old).unwrap();
+        rewrite(&s.paths[1], key(), key(), |db| add(db, "Planted"));
+        s.device.session.set(None);
+        s.device.session.set(Some(Vault::open_current(&s.device.store, &s.working(), key()).unwrap()));
+        let pass = s.sync();
+        assert_eq!((results(&pass)[0], results(&pass)[2]), (&Err(SyncError::OtherKey), &Err(SyncError::OtherKey)));
+        assert!([0, 2].iter().all(|&at| fs::read(&s.paths[at]).unwrap() == theirs));
+        // The newer key, given, is the one that stays.
+        s.device.session.with_mut(|v| v.remember_key(DatabaseKey::new().with_password("new"))).unwrap();
+        crate::sync::check_again(&s.device.store);
+        s.sync();
+        assert!(s.device.uses_key("new"));
+        s.assert_settled();
+    }
+
+    #[test]
+    fn a_change_no_service_has_keeps_a_new_key_waiting() {
         let new = || DatabaseKey::new().with_password("new");
-        // The second service, with the new key, never got the change.
+        let s = three();
+        s.device.edit_here("Mail", "changed here");
+        s.device.session.set(None);
+        rewrite(&s.paths[1], key(), new(), |_| {});
+        let refused = Vault::open_current(&s.device.store, &s.working(), new()).err().unwrap().to_string();
+        assert!(refused.contains("unlock with that first"), "{refused}");
+    }
+
+    #[test]
+    fn a_change_another_service_has_does_not_keep_a_new_key_waiting() {
+        let new = || DatabaseKey::new().with_password("new");
+        // The second service, which gets the new key, never got the change.
         let s = three();
         s.reach(1, false);
         s.device.edit_here("Mail", "changed here");
@@ -424,12 +464,22 @@ mod tests {
         s.device.session.set(None);
         s.reach(1, true);
         rewrite(&s.paths[1], key(), new(), |_| {});
-        let refused = Vault::open_current(&s.device.store, &s.working(), new()).err().unwrap().to_string();
-        assert!(refused.contains("unlock with that first"), "{refused}");
-        // The first did: its file has the change, so it is taken.
-        rewrite(&s.paths[0], key(), new(), |_| {});
         s.device.session.set(Some(Vault::open_current(&s.device.store, &s.working(), new()).unwrap()));
+        s.device.session.with_mut(|v| v.remember_key(key())).unwrap();
+        s.sync();
         assert_eq!(s.device.password_here("Mail"), "changed here");
+        s.assert_settled();
+    }
+
+    #[test]
+    fn a_new_key_opens_a_working_copy_downloaded_again_on_the_old_one() {
+        let new = || DatabaseKey::new().with_password("new");
+        let s = three();
+        s.device.session.set(None);
+        rewrite(&s.paths[1], key(), new(), |_| {});
+        fs::remove_file(s.working()).unwrap();
+        ensure_working_copy(&s.device.store).unwrap(); // from the first, still on the old key
+        assert!(Vault::open_current(&s.device.store, &s.working(), new()).is_ok());
     }
 
     #[test]

@@ -211,7 +211,7 @@ impl State {
     /// Whether the current database syncs with a cloud store, whose uploads
     /// wait for a network.
     pub fn syncs_with_cloud(&self) -> bool {
-        self.remote().is_some_and(|r| r.location.cloud().is_some())
+        self.current().is_some_and(|d| d.syncing().iter().any(|r| r.location.cloud().is_some()))
     }
 
     pub fn current_mut(&mut self) -> Option<&mut Known> {
@@ -240,9 +240,9 @@ impl State {
     /// folder after the first.
     pub fn copy_tag(&self, location: &Location) -> String {
         let kind = location.kind();
-        let mut folders = self.services.iter().filter(|s| matches!(s, Service::Folder { .. }));
+        let folders: Vec<_> = self.services.iter().filter(|s| matches!(s, Service::Folder { .. })).collect();
         let before = match location.service() {
-            Some(service @ Service::Folder { .. }) => folders.clone().position(|s| *s == service).unwrap_or_else(|| folders.by_ref().count()),
+            Some(service @ Service::Folder { .. }) => folders.iter().position(|s| **s == service).unwrap_or(folders.len()),
             _ => 0,
         };
         if before == 0 { kind.into() } else { format!("{kind}-{}", before + 1) }

@@ -160,7 +160,7 @@ pub async fn enter_other_key(app: AppHandle, password: String, key_file: NewKeyF
         let content = next.as_ref().map(|p| read_key_file(&app, p)).transpose()?;
         let given = key(&password, content.as_ref())?;
         let session = app.state::<Session>();
-        let had = session.read(|v| v.uses_key(&given))??;
+        let had_key = session.read(|v| v.uses_key(&given))??;
         session.with_mut(|v| v.remember_key(given.clone()))?;
         // A remote file the sync refused is read again, with this key too.
         pswm_core::sync::check_again(&store);
@@ -168,7 +168,7 @@ pub async fn enter_other_key(app: AppHandle, password: String, key_file: NewKeyF
         let key_taken = session.read(|v| v.uses_key(&given))??;
         // Once the database took the key, a service that is out of reach or on
         // yet another key is the sync's to report.
-        if let Some(e) = synced.err().filter(|_| had || !key_taken) {
+        if let Some(e) = synced.err().filter(|_| had_key || !key_taken) {
             // A key that opened nothing is not kept.
             session.with_mut(|v| v.forget_key(&given))?;
             return Err(if e == crate::syncing::OTHER_KEY { "This master password or key file does not open it either".into() } else { e });
