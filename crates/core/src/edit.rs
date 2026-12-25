@@ -833,8 +833,9 @@ pub fn versions_over_limits(db: &Database, max_items: isize, max_size: isize) ->
 /// there with no deletion recorded at or after our change, is applied to
 /// `theirs` (which keeps its own version in the entry's history); a newer
 /// move is kept too. A move to the recycle bin (a deletion) on either side
-/// stands unless the other side changed the entry later, and so does a
-/// deletion for good this device recorded ([keep_deletions]). Returns the ids
+/// stands unless the other side changed the entry later, also where `theirs`
+/// has its bin turned off, and so does a deletion for good this device
+/// recorded ([keep_deletions]). Returns the ids
 /// of the entries it kept or removed.
 pub fn keep_newer(theirs: &mut Database, ours: &Database) -> Vec<EntryId> {
     // Only the recycle bin: a template made here goes among the templates there.
@@ -880,8 +881,8 @@ pub fn keep_newer(theirs: &mut Database, ours: &Database) -> Vec<EntryId> {
         let Ok((_, filed)) = apply_tracked(theirs, Some(id), &data, &hidden) else {
             continue; // e.g. a TOTP value this app cannot read: their version stays
         };
-        if to_bin && recycle(theirs, id).is_err() {
-            continue;
+        if to_bin {
+            move_to_bin(theirs, id);
         }
         // Their version goes to history, unless applying the data already put it there.
         if took.content() && take_attachments(theirs, &e, before.clone().filter(|_| !filed)) {
@@ -1260,14 +1261,20 @@ pub fn recycle(db: &mut Database, id: EntryId) -> Result<(), String> {
     if db.meta.recyclebin_enabled == Some(false) {
         return Err("This database has its recycle bin turned off; turn it on (in KeePassXC) to delete entries".into());
     }
-    let bin = bin_group(db);
-    let mut entry = db.entry_mut(id).expect("checked above");
-    entry.move_to(bin).map_err(|e| e.to_string())?;
-    entry.times.location_changed = Some(Times::now());
+    move_to_bin(db, id);
     Ok(())
 }
 
-/// The recycle bin, made when the database has none.
+/// Moves an entry the database has to the recycle bin, also when the bin is
+/// turned off: a merge carries over a deletion made where it was on.
+fn move_to_bin(db: &mut Database, id: EntryId) {
+    let bin = bin_group(db);
+    let mut entry = db.entry_mut(id).expect("the caller has found it");
+    entry.move_to(bin).expect("the bin is there or was just made");
+    entry.times.location_changed = Some(Times::now());
+}
+
+/// The recycle bin, made when the database has none; one turned off stays off.
 fn bin_group(db: &mut Database) -> GroupId {
     if let Some(bin) = db.recycle_bin().map(|g| g.id()) {
         return bin;
@@ -1280,7 +1287,7 @@ fn bin_group(db: &mut Database) -> GroupId {
     group.set_icon_builtin(RECYCLE_BIN_ICON);
     let bin = group.id();
     db.meta.recyclebin_uuid = Some(bin.uuid());
-    db.meta.recyclebin_enabled = Some(true);
+    db.meta.recyclebin_enabled.get_or_insert(true);
     db.meta.recyclebin_changed = Some(Times::now());
     bin
 }
@@ -2347,6 +2354,61 @@ mod tests {
             assert_eq!(files(&theirs, id).len(), 2);
             assert_eq!(theirs.entry(id).unwrap().historical(0).unwrap().attachments().count(), 1);
         }
+    }
+
+    #[test]
+    fn keep_newer_takes_a_binned_entry_whole_when_the_bin_is_off_there() {
+        let mut theirs = Database::new();
+        let id = apply(&mut theirs, None, &data("x"), &HashSet::new()).unwrap();
+        attach(&mut theirs, id, "old.txt", b"old", &HashSet::new()).unwrap();
+        let times = &mut theirs.entry_mut(id).unwrap().times;
+        (times.last_modification, times.location_changed) = (at(10), at(10));
+        let mut ours = theirs.clone();
+        theirs.meta.recyclebin_enabled = Some(false);
+        // Changed here at 20, then deleted here at 30.
+        apply(&mut ours, Some(id), &with("x", |d| d.password = "newer".into()), &HashSet::new()).unwrap();
+        attach(&mut ours, id, "new.txt", b"new", &HashSet::new()).unwrap();
+        detach(&mut ours, id, "old.txt", &HashSet::new()).unwrap();
+        recycle(&mut ours, id).unwrap();
+        let times = &mut ours.entry_mut(id).unwrap().times;
+        (times.last_modification, times.location_changed) = (at(20), at(30));
+        let their_versions = history_len(&theirs, id);
+
+        let kept = keep_newer(&mut theirs, &ours);
+        let entry = theirs.entry(id).unwrap();
+        assert_eq!(entry.get_password(), Some("newer"));
+        assert_eq!(files(&theirs, id), [("new.txt".to_string(), b"new".to_vec())]);
+        assert_eq!((entry.times.last_modification, entry.times.location_changed), (at(20), at(30)));
+        assert_eq!(kept, [id]);
+        // Deleted there too, and the bin made for it stays turned off.
+        assert!(is_binned(&theirs, &entry));
+        assert_eq!(theirs.meta.recyclebin_enabled, Some(false));
+        assert_eq!(history_len(&theirs, id), their_versions + 1);
+        // Taken once: the same copy again changes nothing.
+        assert!(keep_newer(&mut theirs, &ours).is_empty());
+    }
+
+    #[test]
+    fn keep_newer_keeps_a_deletion_alone_when_the_bin_is_off_there() {
+        let mut theirs = Database::new();
+        let id = apply(&mut theirs, None, &data("x"), &HashSet::new()).unwrap();
+        let other = apply(&mut theirs, None, &data("deleted before"), &HashSet::new()).unwrap();
+        recycle(&mut theirs, other).unwrap();
+        let bin = theirs.meta.recyclebin_uuid;
+        let times = &mut theirs.entry_mut(id).unwrap().times;
+        (times.last_modification, times.location_changed) = (at(10), at(10));
+        let mut ours = theirs.clone();
+        theirs.meta.recyclebin_enabled = Some(false);
+        recycle(&mut ours, id).unwrap();
+        ours.entry_mut(id).unwrap().times.location_changed = at(30);
+
+        assert_eq!(keep_newer(&mut theirs, &ours), [id]);
+        let entry = theirs.entry(id).unwrap();
+        assert!(is_binned(&theirs, &entry));
+        assert_eq!((entry.times.last_modification, entry.times.location_changed), (at(10), at(30)));
+        // Into the bin it had, still turned off.
+        assert_eq!((theirs.meta.recyclebin_uuid, theirs.meta.recyclebin_enabled), (bin, Some(false)));
+        assert!(keep_newer(&mut theirs, &ours).is_empty());
     }
 
     fn files(db: &Database, id: EntryId) -> Vec<(String, Vec<u8>)> {
