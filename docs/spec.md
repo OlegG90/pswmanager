@@ -1089,8 +1089,10 @@ the others.
   opened from a store. *Rename file…* does not change it, as now: other devices look for the file by that name.
 - A service may hold several databases, each under a name of its own. A database syncs only with the file of
   its name; the app never touches the other files there.
-- Two databases in the list cannot share a sync name (compared without regard to case). The one that came
-  second does not sync, and says so, until its file is renamed; that gives it its sync name.
+- Two databases in the list cannot share a sync name (compared without regard to case). A database that would
+  take a name in use does not sync, and says so, until *Rename file…* gives it another. Two that already sync
+  under one name in different stores each go on with their own store, and join no other service until one is
+  renamed: that one then goes up under its new name, and the file of the old name is asked about as below.
 - **Sync this database** (on by default) keeps one database out of it: its files in the services stay as they are.
 
 **Joining a service.** The first time a database meets a service (the service was connected, or the database
@@ -1106,22 +1108,32 @@ question a row asks is answered, nothing is written to that service; the others 
 | two files of that name (Google Drive allows it) | the service stops with both listed, until one is renamed or deleted there |
 
 - **The same database** means the same root group UUID: renaming the file or changing its key keeps it, and two
-  databases made apart differ in it even under one name. It is compared only when joining. After two databases
-  are merged, the result keeps the UUID of the one on this device, so that the next service is not asked about.
-- **The key is not known:** *Not now* leaves the service waiting, with *Enter key…* beside its status. The file can
-  still be replaced by this device's database, but not merged or taken: a file that cannot be read never replaces
-  the local one.
+  databases made apart differ in it even under one name. When two databases are merged, the result records the
+  UUID it does not keep in its custom data, and a file with a recorded UUID counts as the same database; so
+  neither the next service nor another device that still has the other one asks again.
+- This is checked before every download and merge, not only when joining: a file that another device replaced
+  with another database is asked about here too, never taken silently.
+- **The key is not known:** *Not now* leaves the service waiting, with *Enter key…* beside its status. *I don't know
+  it…* says what is left: the file can still be replaced by this device's database, but not merged or taken; one
+  that cannot be read never replaces the local file.
 - **Which one is older:** once both are open, by their newest change. While the other file cannot be opened, by
   its date in the service, when the service gives one (SyncKit's listings do not yet); with neither, the app says
   that it cannot tell and suggests nothing. The person always sees both files and can choose the other way.
 - **Choose another file…** (on a service's row) joins with a file of another name: one on another key is always
-  asked about (*merge both* or *replace the older one*); one on the same key goes by the table. The result is
-  written under the sync name. The app then asks whether to delete the file of the old name, and leaves it
-  unless told to: another device or app may still use it, and one that syncs with it would upload it again.
+  asked about (*merge both* or *replace the older one*); one on the same key goes by the table. A file that is
+  another listed database's is not offered. When the service has a file of the sync name as well, that one is
+  joined first, by the table. The result is written under the sync name. The app then asks whether to delete the
+  file that was chosen, and leaves it unless told to: another device or app may still use it, and one that syncs
+  with it would upload it again.
 
-**Copies.** Before a merge or a replacement the remote file is kept as `<name>.kdbx.<service>.remote.bak`
-(`base.kdbx.dropbox.remote.bak`), so that one service's copy does not take another's place; a local file that is
-replaced is kept as `<name>.kdbx.bak`.
+**Copies.**
+
+- Before a usual merge the remote file is kept as `<name>.kdbx.<service>.remote.bak`
+  (`base.kdbx.dropbox.remote.bak`; LAN folders are `folder`, `folder-2` and so on), one per service, replaced by
+  that service's next merge. *Rename file…* renames these with the file.
+- A file that is **replaced**, or merged with another database, is kept beside the local one as
+  `<name>.replaced-<date>-<time>.kdbx`, wherever it came from. The app never writes over such a copy and never
+  removes it: a `.bak` would be gone after the next save.
 
 **Keeping the services in step.**
 
@@ -1129,7 +1141,9 @@ replaced is kept as `<name>.kdbx.bak`.
   that changed the working copy makes the services done before it due again, in the same sync.
 - **Two equal versions:** devices that reached different services make files that hold the same data and differ
   in their bytes, and would go on swapping them for ever. When neither version has anything the other lacks and
-  both are on the same key, the one with the smaller SHA-256 is kept, on every device.
+  both are on the same key, the one with the smaller SHA-256 is kept, on every device. Groups, the database's
+  settings, encryption, icons, custom data and deletions count as entries do: a difference in any of them is
+  merged, never settled by the hash.
 - **A key change** goes to every service. One out of reach keeps the file on the old key, which the old password
   still opens, until it is reached; its status says that the new key is not there yet.
 - **Quit** uploads to every service at once, within the 10 s there are now; one that does not answer takes no time

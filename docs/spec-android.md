@@ -572,13 +572,14 @@ background.
 
 **Not in the app yet.** The database will sync with every connected service instead of one store; the rules are in
 *Syncing with every connected service* in `spec.md`, and the screens in
-[design/sync-every-service.html](design/sync-every-service.html). What differs on the phone:
+[design/sync-every-service.html](design/sync-every-service.html). They win over the rest of this document where the two
+differ (*Stop syncing*, *Sync with Dropbox…* and the others, syncing by hand). What differs on the phone:
 
 - **Services** are the clouds and the WebDAV folder. The first run still picks one, and the file in it;
-  the rest are connected in *Settings → Sync*. Google Drive, OneDrive and the others keep their own sign-in.
+  the rest are connected in *Settings → Sync*.
 - **A local file** keeps its document as the remote file and syncs with the connected services besides. The
   document is this database's own, not a service: it is not offered to another database. Its name is the
-  sync name.
+  sync name, which *Choose the file again…* does not change.
 - **The visible copy** stays one, whatever the number of services. When the last service is disconnected, it
   becomes the database's file, as after *Stop syncing* now.
 - **The background upload** sends the working copy to every service that lacks it, each conditional on its own
