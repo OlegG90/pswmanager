@@ -48,7 +48,7 @@ Google Drive from A4) or a **local file** without a cloud.
 
 Android's file access gives documents, not paths, and a document cannot be renamed over. So in both cases
 the core works, as on Windows, on a **working copy** in the app's private storage (with its `.bak` and
-`.remote.bak` beside it), and the rules of *Saving and synchronisation* in `spec.md` apply to it unchanged.
+`.<service>.remote.bak` beside it), and the rules of *Saving and synchronisation* in `spec.md` apply to it unchanged.
 
 ### A synced database and its visible copy
 
@@ -110,7 +110,7 @@ path, as a LAN folder's file is on Windows (through SyncKit's folder store, as t
   rest. An upload writes the document in place (mode `wt`) and reads it back, once more when a provider cut
   it short; it never writes over a change it has not merged (the content is compared first). An empty
   document counts as no file. A database linked with a document before kept its link, as on Windows.
-- `.remote.bak` (the document as it was before a merge) is kept in the app's private storage: with access
+- `.document.remote.bak` (the document as it was before a merge) is kept in the app's private storage: with access
   to one file only, the app cannot write beside it.
 
 ## First run

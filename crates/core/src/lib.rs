@@ -41,6 +41,7 @@ pub mod similar;
 pub mod staged;
 pub mod store;
 pub mod sync;
+pub mod sync_all;
 pub mod syncs;
 pub mod updates;
 pub mod vault;

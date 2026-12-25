@@ -1,7 +1,7 @@
 //! The background upload (`UploadWorker.kt`, through JNI): what the app could
 //! not send before Android stopped it goes up when WorkManager runs the work.
 //! It needs no key: the encrypted working copy is uploaded, conditional on the
-//! remote file's revision (`sync::sync` with a locked session); a merge waits
+//! remote file's revision (`sync_all` with a locked session); a merge waits
 //! for the next unlock.
 //!
 //! With the app running in this process the upload is the app's own, after a
@@ -21,6 +21,7 @@ use pswm_core::secrets::{self, SecretStore};
 use pswm_core::session::Session;
 use pswm_core::store::Store;
 use pswm_core::sync;
+use pswm_core::sync_all::sync_all;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use tauri::AppHandle;
@@ -63,7 +64,7 @@ pub(crate) fn text(env: &Env, value: &JString) -> Result<String, String> {
     value.try_to_string(env).map_err(|e| e.to_string())
 }
 
-/// Whether the upload is settled ([sync::settled]): WorkManager tries again
+/// Whether the upload is settled in every service ([sync::settled]): WorkManager tries again
 /// only when it is not.
 ///
 /// Without the app the work has its own `Store` on the state file. Should the
@@ -80,8 +81,7 @@ fn upload(env: &mut Env, context: &JObject, state: &JString) -> Result<bool, Str
     if !sync::has_pending(&store) {
         return Ok(true);
     }
-    let Some(location) = store.read(|s| s.remote().map(|r| r.location.clone())) else { return Ok(true) };
-    Ok(sync::settled(&sync::sync(location.open().as_ref(), &store, &Session::default())))
+    Ok(sync_all(&store, &Session::default()).settled())
 }
 
 /// The Kotlin side, reached from any thread: the classes are found once, on

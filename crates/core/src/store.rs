@@ -42,7 +42,7 @@ pub struct Known {
     pub file: PathBuf,
     pub key_file: Option<PathBuf>,
     /// Its file in each service, one at most in each, and on the phone the
-    /// document that is its own. The app syncs with the first of them yet.
+    /// document that is its own.
     remotes: Vec<Remote>,
     /// The name of its file in every service, kept from its first sync on
     /// ([Known::sync_name]).
@@ -132,18 +132,29 @@ impl Known {
         known
     }
 
-    /// The remote file it is synced with, if any: the first, yet.
-    pub fn remote(&self) -> Option<&Remote> {
-        self.remotes.first().filter(|_| !self.sync_off)
+    /// The remote files it is synced with: none while its sync is off.
+    pub fn syncing(&self) -> &[Remote] {
+        if self.sync_off { &[] } else { &self.remotes }
     }
 
-    pub fn remote_mut(&mut self) -> Option<&mut Remote> {
-        self.remotes.first_mut().filter(|_| !self.sync_off)
+    /// The first remote file it is synced with, if any: the one the screens show yet.
+    pub fn remote(&self) -> Option<&Remote> {
+        self.syncing().first()
     }
 
     /// Every remote file it has, also while its sync is off.
     pub fn remotes(&self) -> &[Remote] {
         &self.remotes
+    }
+
+    pub(crate) fn remotes_mut(&mut self) -> &mut [Remote] {
+        &mut self.remotes
+    }
+
+    /// Syncs it with one more remote file, in a service of its own.
+    #[cfg(test)]
+    pub(crate) fn add_remote(&mut self, remote: Remote) {
+        self.remotes.push(remote);
     }
 
     /// Syncs it with `remote` alone from now on, or with nothing. Its sync
@@ -222,6 +233,19 @@ impl State {
     /// at `path`, in any letter case.
     pub fn lists(&self, path: &Path, except: Option<&Path>) -> bool {
         self.databases.iter().any(|d| Some(d.file.as_path()) != except && same_file(&d.file, path))
+    }
+
+    /// What the copy kept of the file at `location` is named by
+    /// ([crate::dbfile::remote_bak]): the store's kind, and a number for a LAN
+    /// folder after the first.
+    pub fn copy_tag(&self, location: &Location) -> String {
+        let kind = location.kind();
+        let mut folders = self.services.iter().filter(|s| matches!(s, Service::Folder { .. }));
+        let before = match location.service() {
+            Some(service @ Service::Folder { .. }) => folders.clone().position(|s| *s == service).unwrap_or_else(|| folders.by_ref().count()),
+            _ => 0,
+        };
+        if before == 0 { kind.into() } else { format!("{kind}-{}", before + 1) }
     }
 
     /// The other database that keeps `file`'s from joining a service, if any:

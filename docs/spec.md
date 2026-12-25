@@ -109,7 +109,7 @@ open database (unlocked: every change is a save), next to *Settings → Sync*.
 
 - **Renaming the database** changes its name, not its file. **Rename file…** (on the choose-database screen,
   beside *Remove from the list*, while locked) renames the local file in its folder, and its `.bak` and
-  `.remote.bak` with it — all of them or none; refused when the file is missing (it is opened, or downloaded
+  `.<service>.remote.bak` files with it — all of them or none; refused when the file is missing (it is opened, or downloaded
   again, first), when a file of any of those names is there, when another database in the list has it, or
   when it is the remote file a folder-synced database syncs with. A synced database keeps syncing with the same remote file, whose name stays.
 - **History limits:** lowering one trims every entry's history at once (saved and synced like an edit), after
@@ -165,7 +165,7 @@ open database (unlocked: every change is a save), next to *Settings → Sync*.
   same.
 - A copy on an older key (it came back from before the change) is never taken byte for byte: it is
   merged like an older file coming back, takes this device's key time and the encryption that goes with the
-  key, and is written again with this device's key (a remote one kept as `.remote.bak` first).
+  key, and is written again with this device's key (a remote one kept as `.<service>.remote.bak` first).
 - **Merge:** each setting is matched by its own time (`DatabaseNameChanged`, `DatabaseDescriptionChanged`,
   `DefaultUserNameChanged`, `RecycleBinChanged` for the recycle bin turned on or off, `SettingsChanged` for the history
   limits, the colour and the advice on changing the key together); the newer wins. The key follows
@@ -955,7 +955,7 @@ working copy has changed since that sync.
   `LastModificationTime`, a moved one its `LocationChanged` (one a later edit brings back from the recycle
   bin: that edit's time). Stamped with the merge's time, it would win over an edit made elsewhere before
   the merge, and a new entry would no longer say when it was created. The window
-  lists the entries that were merged. The remote file as it was before is kept as `<name>.kdbx.remote.bak`
+  lists the entries that were merged. The remote file as it was before is kept as `<name>.kdbx.<service>.remote.bak`
   beside the database's file (the clouds also keep their own version history).
 - **Groups** are merged by their own times: one only this device has is added, unless it was deleted there
   after its last change here; a newer name, icon, note or other detail is taken, and so is a newer place. Two
@@ -970,7 +970,7 @@ working copy has changed since that sync.
   is kept, on every device. A difference in an entry, a group, a setting, the encryption, custom data or a
   deletion is merged, not settled by the hash. Only what no time tells the newer version of is settled so, and
   only when both files changed since the last sync: an icon no entry uses, say, or two edits within the same
-  second. The file that gives way is then kept: the remote one as `<name>.kdbx.remote.bak`, this device's as
+  second. The file that gives way is then kept: the remote one as `<name>.kdbx.<service>.remote.bak`, this device's as
   `<name>.kdbx.bak`.
 - **Upload is conditional:** it succeeds only if the remote file is still at the revision the decision was
   made on (Dropbox `update` mode with `rev`, OneDrive `If-Match`; Google Drive: the revision is checked
@@ -1064,7 +1064,7 @@ store sets it up too):
 - **Link to an existing remote file**: pick a file in the store. When it and the local file differ, the
   app asks what to do: **Merge both** (the usual KeePass merge, then upload), **Use the remote file** (it
   replaces the local file; the local one is kept as `<name>.kdbx.bak`), or **Keep the local file** (it
-  replaces the remote file; the remote one is kept as `<name>.kdbx.remote.bak`). Linking never happens
+  replaces the remote file; the remote one is kept as `<name>.kdbx.<service>.remote.bak`). Linking never happens
   silently.
 - **Stop syncing**: the database stays where it is, as a plain local file; the remote file is left alone.
   Refused while the local file has changes the remote file lacks — unlocking syncs them first.
@@ -1075,7 +1075,7 @@ store sets it up too):
   a drive that is gone) is offline, never empty: it is not made again.
 - **A LAN folder, WebDAV, the clouds and Android's documents sync through SyncKit's class A** (its spec §6.1): SyncKit makes the decision above
   from what it keeps of the last sync in `synckit.json` in the data folder (the remote file's hash and the
-  working copy's), and the KeePass merge, the key handling and the `.remote.bak` stay the app's, as its hooks.
+  working copy's), and the KeePass merge, the key handling and the `.<service>.remote.bak` stay the app's, as its hooks.
   A remote file that changed is read with the unlocked database's keys; while the database is locked it waits
   for the unlock, and is not downloaded again meanwhile. One no key here opens, or that cannot be opened, is
   refused: SyncKit keeps why, and does not download it again while the store names it by the same strong
@@ -1095,7 +1095,9 @@ store. This is checked before every release.
 
 **Not in the app yet.** The app syncs a database with one store, as described above. This section says what
 replaces that, and wins over it where they differ; when it is built, the two become one. The screens are in
-[design/sync-every-service.html](design/sync-every-service.html).
+[design/sync-every-service.html](design/sync-every-service.html). The core already syncs a database with every
+remote file it has (*Copies*, for a usual merge, and *Keeping the services in step*); nothing gives it more than one until
+*Joining a service* is built.
 
 **Every database syncs with every connected service**, at the moments in *When it syncs*. A service is a
 place that holds databases for the app: a cloud account, the WebDAV folder, a LAN folder (any number of
@@ -1158,10 +1160,17 @@ question a row asks is answered, nothing is written to that service; the others 
 
 - The decision table above is applied to each service on its own, with its own last revision and hash. A pass
   that changed the working copy makes the services done before it due again, in the same sync.
+- **None waits for another:** the services are asked at the same time, and each gets what it lacks at once.
+  One whose file changed is merged as it answers, one after another, as each merge changes the working copy.
 - **Two equal versions** are settled by their hash, as for one store (above): devices that reached different
   services make them.
 - **A key change** goes to every service. One out of reach keeps the file on the old key, which the old password
-  still opens, until it is reached; its status says that the new key is not there yet.
+  still opens, until it is reached; its status says that the new key is not there yet. The key can be changed as
+  long as one service synced first and none has a file on a key not known here. Unlocking a locked device with a
+  key its copy does not open (*Locked meanwhile*) tries the changed file of each service; a change not
+  sent yet stops only a service that lacks it.
+- **A working copy that is gone** is downloaded from the first service that gives it; the others may hold changes
+  that one never got, so the next sync merges them.
 - **Quit** uploads to every service at once, within the 10 s there are now; one that does not answer takes no time
   from the others.
 - Traffic grows with the services: a change uploads the whole file to each.
@@ -1205,7 +1214,7 @@ with code 2.
 ## State
 
 - One JSON file: settings, the services (clouds, the WebDAV folder, LAN folders), the list of databases (for
-  each: its file, key file, sync — its remote file and sync state in each service, one yet, its sync name and
+  each: its file, key file, sync — its remote file and sync state in each service, its sync name and
   whether its sync is off — and its name and description as last unlocked, for the unlock screen, which
   cannot read the encrypted file), which one opens next, window geometry. **Never** the master password, a
   cloud token or any secret. Site icons are cached in `icons/` beside it.

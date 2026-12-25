@@ -416,11 +416,37 @@ pub fn with_kdbx(path: PathBuf) -> PathBuf {
 
 /// Beside a database file: its previous version, kept before each save.
 pub const BAK: &str = ".bak";
-/// Beside a synced database's file: the remote file as it was before the
-/// last merge (or before linking replaced it).
-pub const REMOTE_BAK: &str = ".remote.bak";
-/// What moves with a database file: itself (no suffix) and what it keeps beside it.
-const MOVES_TOGETHER: [&str; 3] = ["", BAK, REMOTE_BAK];
+/// Beside a synced database's file: a remote file as it was before the last
+/// merge (or before linking replaced it), after the service's tag
+/// ([remote_bak]). Alone in a file kept by a version with one store.
+const REMOTE_BAK: &str = ".remote.bak";
+
+/// The suffix of the copy kept of the file in the service `tag` names
+/// ([crate::store::State::copy_tag]): `.dropbox.remote.bak`.
+pub fn remote_bak(tag: &str) -> String {
+    format!(".{tag}{REMOTE_BAK}")
+}
+
+/// Whether `tag` is a service's in [remote_bak].
+fn is_tag(tag: &str) -> bool {
+    let folder = tag.strip_prefix("folder-").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    folder || crate::remote::store_plugins().iter().any(|plugin| plugin.id() == tag)
+}
+
+/// The suffixes of what is kept beside a database file: its previous version
+/// and the remote files' copies.
+pub fn kept_beside(path: &Path) -> Vec<String> {
+    let mut kept = vec![BAK.to_string(), REMOTE_BAK.to_string()];
+    let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    let beside = path.parent().and_then(|dir| fs::read_dir(dir).ok()).into_iter().flatten().flatten();
+    kept.extend(beside.filter_map(|file| {
+        let file = file.file_name().to_string_lossy().to_lowercase();
+        let suffix = file.strip_prefix(&name)?;
+        let tag = suffix.strip_prefix('.')?.strip_suffix(REMOTE_BAK)?;
+        is_tag(tag).then(|| suffix.to_string())
+    }));
+    kept
+}
 
 /// Where a database file goes when renamed to `name` in its folder (`.kdbx`
 /// added when missing). A name with a folder in it is refused.
@@ -440,9 +466,9 @@ pub fn rename(from: &Path, to: &Path) -> Result<(), String> {
     if !from.is_file() {
         return Err(format!("{} is not on this PC: open the database first (a synced one is downloaded again)", from.display()));
     }
-    let pairs: Vec<(PathBuf, PathBuf)> = MOVES_TOGETHER
-        .iter()
-        .map(|suffix| (sibling(from, suffix), sibling(to, suffix)))
+    let pairs: Vec<(PathBuf, PathBuf)> = std::iter::once(String::new())
+        .chain(kept_beside(from))
+        .map(|suffix| (sibling(from, &suffix), sibling(to, &suffix)))
         .filter(|(old, _)| old.exists())
         .collect();
     if let Some((_, taken)) = pairs.iter().find(|(old, new)| new.exists() && !same_file(old, new)) {
@@ -666,7 +692,7 @@ pub mod tests {
     fn renaming_takes_the_backups_along_and_never_overwrites() {
         let dir = tempfile::tempdir().unwrap();
         let (from, to) = (dir.path().join("base.kdbx"), dir.path().join("home.kdbx"));
-        for (path, text) in [(&from, "db"), (&sibling(&from, BAK), "bak"), (&sibling(&from, REMOTE_BAK), "remote")] {
+        for (path, text) in [(&from, "db"), (&sibling(&from, BAK), "bak"), (&sibling(&from, REMOTE_BAK), "remote"), (&sibling(&from, &remote_bak("folder-2")), "nas")] {
             fs::write(path, text).unwrap();
         }
         rename(&from, &to).unwrap();
@@ -674,6 +700,7 @@ pub mod tests {
         assert_eq!(fs::read_to_string(&to).unwrap(), "db");
         assert_eq!(fs::read_to_string(sibling(&to, BAK)).unwrap(), "bak");
         assert_eq!(fs::read_to_string(sibling(&to, REMOTE_BAK)).unwrap(), "remote");
+        assert_eq!(fs::read_to_string(sibling(&to, ".folder-2.remote.bak")).unwrap(), "nas");
 
         // A backup of that name is there: nothing moves.
         let other = dir.path().join("other.kdbx");

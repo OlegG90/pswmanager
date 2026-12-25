@@ -46,7 +46,7 @@ core (`crates/core`), and the store's network code lives in the core beside the 
 
 ## What the core owns, whatever the store
 
-The sync decision, the merge, the `.bak`/`.remote.bak` copies, the working-copy hash, background
+The sync decision, the merge, the `.bak`/`.<store>.remote.bak` copies, the working-copy hash, background
 uploads without the key, and where the tokens are kept (Windows Credential Manager / Android Keystore)
 are the core's, not the store's. A store only lists, creates and opens files, and says how it is
 reached. Secrets stay in the core, wiped on drop; a store's bytes are the encrypted database file,

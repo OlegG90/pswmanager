@@ -135,24 +135,28 @@ impl Remote for DocumentFile {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::HashMap;
     use std::sync::Mutex;
 
     /// Documents in memory; a write to `torn:` keeps only half the bytes
-    /// once, and one named in [WITHDRAWN] is out of reach.
+    /// once, one named in [WITHDRAWN] is out of reach, and `held:` ones do not
+    /// answer while a test has [HELD].
     #[derive(Default)]
     struct Memory(Mutex<HashMap<String, Vec<u8>>>, Mutex<bool>);
 
     /// The documents whose access was taken back.
     static WITHDRAWN: Mutex<Vec<&str>> = Mutex::new(Vec::new());
 
+    pub(crate) static HELD: Mutex<()> = Mutex::new(());
+
     impl DocumentStore for Memory {
         fn read(&self, uri: &str) -> Result<Option<Vec<u8>>, DocumentError> {
             if WITHDRAWN.lock().unwrap().contains(&uri) {
                 return Err(DocumentError::Withdrawn);
             }
+            let _held = uri.starts_with("held:").then(|| HELD.lock());
             Ok(self.0.lock().unwrap().get(uri).cloned())
         }
         fn write(&self, uri: &str, bytes: &[u8]) -> Result<(), DocumentError> {
@@ -165,7 +169,7 @@ mod tests {
     }
 
     /// The tests share one store (only the first install counts), so each uses its own documents.
-    fn file(uri: &str) -> DocumentFile {
+    pub(crate) fn file(uri: &str) -> DocumentFile {
         install(Box::new(Memory::default()));
         DocumentFile { uri: uri.into(), name: "base.kdbx".into() }
     }
