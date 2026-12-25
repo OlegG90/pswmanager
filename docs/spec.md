@@ -946,7 +946,8 @@ working copy has changed since that sync.
 - **Merge** follows KeePass's rules: entries and groups are matched by UUID; for each, the version with the
   newer `LastModificationTime` wins and the other goes into its history (histories are joined); moves
   follow `LocationChanged`; an entry deleted on one side (`DeletedObjects`, or moved to the recycle bin)
-  stays deleted unless the other side changed it later; new entries from both sides are kept. A move to the
+  stays deleted unless the other side changed it later; new entries from both sides are kept, one that
+  is in the trash already in the trash. A move to the
   bin is carried over also into a copy with its bin turned off: the entry goes to the bin there (created if
   missing), which stays turned off. An entry deleted on both sides keeps its place in that copy's bin
   and the group it was deleted from there, and takes the later deletion's time. An entry
@@ -958,9 +959,10 @@ working copy has changed since that sync.
   beside the database's file (the clouds also keep their own version history).
 - **Groups** are merged by their own times: one only this device has is added, unless it was deleted there
   after its last change here; a newer name, icon, note or other detail is taken, and so is a newer place. Two
-  groups with one name in one place, made on two devices, are one group. A group deleted on one side (moved to
-  the bin, or for good) is deleted on the other, unless an entry in it was changed or moved there later: then
-  the group stays, or comes back, with what is in it. An entry new or moved here goes into its group under the
+  groups with one name in one place, made on two devices, are one group. A group moved to the bin on one
+  side goes there on the other, with every entry in it, unless one was changed or moved into it there later:
+  then the group stays, or comes back, with what is in it. One deleted for good goes only when every entry in
+  it is deleted too: an entry the deleting device did not know of keeps the group. An entry new or moved here goes into its group under the
   name that group has there.
 - **The database's settings and encryption** are merged as *Database settings* says.
 - **Two equal versions:** devices can make files that hold the same data and differ in their bytes, and would

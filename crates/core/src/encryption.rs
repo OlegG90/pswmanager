@@ -131,7 +131,7 @@ pub fn keep_ours(theirs: &mut Database, ours: &Database, older_key: bool) -> boo
 /// The database's custom data in which this app keeps when the encryption was
 /// changed (Unix seconds): KeePass keeps no time for it. In the value, as
 /// KDBX 4.0 files, which KeePassXC writes, have no time for the item.
-const CHANGED: &str = "PSWM_ENCRYPTION_CHANGED";
+pub const CHANGED: &str = "PSWM_ENCRYPTION_CHANGED";
 
 /// [apply] to the database, with when it changed.
 pub fn change(db: &mut Database, wanted: &Encryption) -> Result<(), String> {

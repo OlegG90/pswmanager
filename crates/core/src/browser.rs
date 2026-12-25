@@ -310,7 +310,8 @@ pub fn associations(db: &Database) -> Vec<Association> {
 /// True when `theirs` changed.
 pub fn merge_custom_data(theirs: &mut Database, ours: &Database) -> bool {
     let mut changed = false;
-    for (key, mine) in &ours.meta.custom_data {
+    // The time of the encryption's change goes with the encryption ([crate::encryption::keep_ours]).
+    for (key, mine) in ours.meta.custom_data.iter().filter(|(key, _)| *key != crate::encryption::CHANGED) {
         // One of theirs with no time (KeePassXC writes KDBX 4.0 custom data
         // without) may be newer, an association made again there: it stays.
         let newer = theirs.meta.custom_data.get(key).is_none_or(|other| {
