@@ -34,6 +34,15 @@ opt-level = "s"
 panic = "abort"
 strip = true
 
+# For trying a change on this PC (`npm run build:fast`), never for a release:
+# optimised code without LTO, built incrementally. After an edit it builds in
+# seconds rather than minutes, for a larger exe.
+[profile.fast]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
+
 # The crates that unlock and save a database (Argon2, the ciphers, hashing,
 # gzip, XML) and zxcvbn are optimised in debug builds too, so unlocking takes
 # a second, not half a minute. Only these: optimising every dependency made

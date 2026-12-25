@@ -102,10 +102,13 @@ npm test                      # vitest, then cargo test
 npm run typecheck             # types of the Windows UI, then of the Android UI
 cargo clippy --all-targets
 npm run build                 # Windows: target/release/pswm.exe
+npm run build:fast            # without LTO, to try a change: target/fast/pswm.exe
 npm run clean                 # removes builds and generated files (target, dist, …)
 ```
 
 - `npm run build` fails while `pswm.exe` runs (the tray icon included): close it first.
+- `npm run build:fast` rebuilds in seconds after an edit, `npm run build` in minutes. Try changes in the fast
+  build; releases come from the full one. An app started from `target` keeps settings of its own for each build.
 - Building for Windows on ARM64 (this PC's own target, or `build:arm64`) needs LLVM (`winget install
   LLVM.LLVM`): SyncKit brings ring, which compiles C with clang; `.cargo/config.toml` points at it.
 - `npm run clean` (also `cleanup`) removes the list in `tools/cleanup.mjs`. It keeps `node_modules`, the

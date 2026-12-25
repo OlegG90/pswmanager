@@ -1115,7 +1115,8 @@ with code 2.
 - **Plugins:** single-instance, global-shortcut, autostart, opener, dialog. Clipboard handling is done in
   Rust, so it can set the history-exclusion formats and clear only its own value.
 - **Build:** Tauri bundling (MSI/NSIS) disabled; only `pswm.exe` is produced. `npm run build` builds it for
-  the local architecture; `npm run build:x64` / `build:arm64` for a given one.
+  the local architecture; `npm run build:x64` / `build:arm64` for a given one. `npm run build:fast`
+  (the Cargo profile `fast`: no LTO, incremental) is for trying a change on the PC and is never released.
 - **CI:** GitHub Actions builds `pswm.exe` for **ARM64 and x64** on `v*` tags (the tag must match the
   version in the root `Cargo.toml`) and attaches both, as `pswm-x64.exe` and `pswm-arm64.exe`, to the
   GitHub Release. A manual run builds both as an artifact without publishing.

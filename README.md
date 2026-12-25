@@ -36,6 +36,7 @@ npm install
 npx tauri dev            # dev mode
 npm test                 # frontend (vitest) and backend unit tests
 npm run build            # this machine's architecture: target/release/pswm.exe
+npm run build:fast       # quicker to rebuild, larger, for trying a change: target/fast/pswm.exe
 npm run build:x64        # target/x86_64-pc-windows-msvc/release/pswm.exe
 npm run build:arm64      # target/aarch64-pc-windows-msvc/release/pswm.exe
 ```
