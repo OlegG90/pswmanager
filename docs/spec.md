@@ -1095,9 +1095,11 @@ store. This is checked before every release.
 
 **Not in the app yet.** The app syncs a database with one store, as described above. This section says what
 replaces that, and wins over it where they differ; when it is built, the two become one. The screens are in
-[design/sync-every-service.html](design/sync-every-service.html). The core already syncs a database with every
-remote file it has (*Copies*, for a usual merge, and *Keeping the services in step*); nothing gives it more than one until
-*Joining a service* is built.
+[design/sync-every-service.html](design/sync-every-service.html). The core has it all but the status and the
+settings: it syncs a database with every remote file it has, and joins one with a service. The apps do not call
+the joining yet, so no database has more than one remote file. What they have already: a remote file that is
+another database is not merged or taken by a sync, whose status says so. Linking to it again (*Stop syncing*,
+then *Merge*, *Use the remote file* or *Keep this file*) is the answer until the question has its screen.
 
 **Every database syncs with every connected service**, at the moments in *When it syncs*. A service is a
 place that holds databases for the app: a cloud account, the WebDAV folder, a LAN folder (any number of
@@ -1131,9 +1133,19 @@ question a row asks is answered, nothing is written to that service; the others 
 - **The same database** means the same root group UUID: renaming the file or changing its key keeps it, and two
   databases made apart differ in it even under one name. When two databases are merged, the result records the
   UUID it does not keep in its custom data, and a file with a recorded UUID counts as the same database; so
-  neither the next service nor another device that still has the other one asks again.
+  neither the next service nor another device that still has the other one asks again. The record is an item
+  `PSWM_MERGED_<uuid>` (32 lowercase hex digits; the value is `1` and means nothing) for each UUID, so that a merge
+  adds up those of two copies. It has no time to go by: KDBX 4.0 keeps none. A client that drops the item
+  costs one more question, never data.
+- **Two databases merged** are on this device's key and encryption, and the root group UUID of the service's file
+  stays. When that file was on another key, the key counts as changed at the merge, so a device that has that
+  database asks for the key and takes it.
 - This is checked before every download and merge, not only when joining: a file that another device replaced
-  with another database is asked about here too, never taken silently.
+  with another database is asked about here too, never taken silently. While the database is locked, the UUIDs it
+  had when last unlocked (*State*) tell another database from this one on a new key.
+- **An answer given late** replaces nothing: when the file in the service changed since the question was asked, it
+  is asked again.
+- The name is looked for exactly, then in another letter case, as some services find it.
 - **The key is not known:** *Not now* leaves the service waiting, with *Enter key…* beside its status. *I don't know
   it…* says what is left: the file can still be replaced by this device's database, but not merged or taken; one
   that cannot be read never replaces the local file.
@@ -1153,7 +1165,8 @@ question a row asks is answered, nothing is written to that service; the others 
   (`base.kdbx.dropbox.remote.bak`; LAN folders are `folder`, `folder-2` and so on), one per service, replaced by
   that service's next merge. *Rename file…* renames these with the file.
 - A file that is **replaced**, or merged with another database, is kept beside the local one as
-  `<name>.replaced-<date>-<time>.kdbx`, wherever it came from. The app never writes over such a copy and never
+  `<name>.replaced-<date>-<time>.kdbx` (`base.replaced-20261225-1204.kdbx`; a second one in that minute ends in
+  `-2`), wherever it came from. The app never writes over such a copy and never
   removes it: a `.bak` would be gone after the next save.
 
 **Keeping the services in step.**
@@ -1217,8 +1230,8 @@ with code 2.
 
 - One JSON file: settings, the services (clouds, the WebDAV folder, LAN folders), the list of databases (for
   each: its file, key file, sync — its remote file and sync state in each service, its sync name and
-  whether its sync is off — and its name and description as last unlocked, for the unlock screen, which
-  cannot read the encrypted file), which one opens next, window geometry. **Never** the master password, a
+  whether its sync is off — and its name, description and UUIDs as last unlocked, for the unlock screen and
+  a locked sync, which cannot read the encrypted file), which one opens next, window geometry. **Never** the master password, a
   cloud token or any secret. Site icons are cached in `icons/` beside it.
 - An older state file (one database, a working copy in `sync/`) is read as a list of one; its working
   copy stays where it is and keeps syncing. One with a single remote file per database is read as a list of

@@ -1,4 +1,5 @@
 use crate::dbfile::{replace_file, same_file, sibling};
+use crate::identity::Identity;
 use crate::remote::{file_name, Location, Service};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -9,7 +10,7 @@ use std::sync::Mutex;
 
 /// Everything the app remembers between runs, kept in one JSON file.
 /// Never a password or a secret; of the database, only its name and
-/// description, for the unlock screen.
+/// description, for the unlock screen, and its ids, for a locked sync.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct State {
@@ -49,6 +50,10 @@ pub struct Known {
     sync_name: Option<String>,
     /// *Sync this database* turned off: its remote files stay as they are.
     pub sync_off: bool,
+    /// The ids it went by when it was last unlocked ([crate::identity]), and
+    /// that of another database the person chose to link it with: while it is
+    /// locked, a remote file on a new key is told from another database.
+    pub(crate) ids: Vec<String>,
     pub name: Option<String>,
     pub description: Option<String>,
     /// Where and how often its file is copied ([crate::backup]).
@@ -71,6 +76,8 @@ struct KnownInFile {
     sync_name: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     sync_off: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -89,6 +96,7 @@ impl From<KnownInFile> for Known {
             remotes,
             sync_name,
             sync_off: read.sync_off,
+            ids: read.ids,
             name: read.name,
             description: read.description,
             backup: read.backup,
@@ -106,6 +114,7 @@ impl From<Known> for KnownInFile {
             key_file: known.key_file,
             sync_name: known.sync_name,
             sync_off: known.sync_off,
+            ids: known.ids,
             name: known.name,
             description: known.description,
             backup: known.backup,
@@ -127,7 +136,7 @@ pub struct Backup {
 impl Known {
     pub(crate) fn new(file: PathBuf, key_file: Option<PathBuf>, remote: Option<Remote>) -> Self {
         let mut known =
-            Known { file, key_file, remotes: Vec::new(), sync_name: None, sync_off: false, name: None, description: None, backup: None };
+            Known { file, key_file, remotes: Vec::new(), sync_name: None, sync_off: false, ids: Vec::new(), name: None, description: None, backup: None };
         known.set_remote(remote);
         known
     }
@@ -151,10 +160,36 @@ impl Known {
         &mut self.remotes
     }
 
-    /// Syncs it with one more remote file, in a service of its own.
-    #[cfg(test)]
-    pub(crate) fn add_remote(&mut self, remote: Remote) {
-        self.remotes.push(remote);
+    /// Syncs it with `remote` as well, in place of the file it had in the same
+    /// service. The first one settles its sync name: its local file's.
+    pub(crate) fn join(&mut self, remote: Remote) {
+        self.sync_name = Some(self.sync_name());
+        let service = remote.location.service();
+        let same_place = |r: &Remote| r.location == remote.location || service.is_some() && r.location.service() == service;
+        match self.remotes.iter_mut().find(|r| same_place(r)) {
+            Some(there) => *there = remote,
+            None => self.remotes.push(remote),
+        }
+    }
+
+    /// Whether `other` is this database, as far as is known while it is
+    /// locked; true when it was not unlocked since the app keeps its ids.
+    pub(crate) fn is_same(&self, other: &Identity) -> bool {
+        Identity::from_ids(&self.ids).is_none_or(|ours| ours.is_same(other))
+    }
+
+    /// Keeps the ids of the database, just opened; true when they changed.
+    /// Those kept before stay, as the person may have added one, unless its
+    /// file is another database now.
+    pub(crate) fn remember_ids(&mut self, now: &Identity) -> bool {
+        let mut ids = now.to_ids();
+        if self.is_same(now) {
+            let more: Vec<_> = self.ids.iter().filter(|id| !ids.contains(id)).cloned().collect();
+            ids.extend(more);
+        }
+        let changed = ids != self.ids;
+        self.ids = ids;
+        changed
     }
 
     /// Syncs it with `remote` alone from now on, or with nothing. Its sync

@@ -105,6 +105,7 @@ path, as a LAN folder's file is on Windows (through SyncKit's folder store, as t
   file anew, by the same pickers as *Open a local file*. The same file is only reached again: changes waiting
   go up as before. Another one (the file was moved) takes its place and is merged; it must open with the
   database's key. A database that locked behind the picker keeps the choice and merges at the next unlock.
+  A file that is another database is refused.
 - It syncs through SyncKit's class A, as a LAN folder does on Windows, over SyncKit's store of one file in
   a document (its spec §4.6, synckit#61): the app hands it reading and replacing the document, SyncKit does the
   rest. An upload writes the document in place (mode `wt`) and reads it back, once more when a provider cut
@@ -591,7 +592,7 @@ differ (*Stop syncing*, *Sync with Dropbox…* and the others, syncing by hand).
 ## State
 
 - One JSON file in the app's private storage: settings, the services, the database (its file's URI, key file URI,
-  sync — its remote files, the sync state and the sync name — and its name and description as last unlocked), as in
+  sync — its remote files, the sync state and the sync name — and its name, description and UUIDs as last unlocked), as in
   `spec.md` *State*. Never the master
   password, a token or any secret.
 - The encrypted tokens, the encrypted key for biometric unlock and the icon cache are beside it, in the

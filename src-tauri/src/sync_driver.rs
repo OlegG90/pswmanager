@@ -8,6 +8,7 @@
 use pswm_core::dbfile::OpenError;
 use pswm_core::sync::SyncError;
 use pswm_core::sync_all::Pass;
+use pswm_core::syncs::OTHER_DATABASE;
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -136,6 +137,7 @@ impl Driver {
         match pass.refused() {
             None => Ok(()),
             Some(SyncError::OtherKey) => Err(OpenError::other_key()),
+            Some(SyncError::OtherDatabase) => Err(OTHER_DATABASE.into()),
             Some(SyncError::Offline(message) | SyncError::SignIn(message) | SyncError::Failed(message)) => Err(message.clone().into()),
         }
     }

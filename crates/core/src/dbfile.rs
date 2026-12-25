@@ -353,6 +353,19 @@ impl DbFile {
         Ok(())
     }
 
+    /// Replaces the file with `bytes`, another database on a key of its own,
+    /// and returns it. The keys known were the other's.
+    pub fn replace_with(&mut self, bytes: &[u8], key: DatabaseKey) -> Result<Database, SaveError> {
+        crate::encryption::check_header(bytes).map_err(|e| OpenError::from(e).to_string())?;
+        let db = Database::parse(bytes, key.clone()).map_err(|e| open_error(&e).to_string())?;
+        self.write(bytes)?;
+        self.key_changed = db.meta.master_key_changed;
+        self.key = key;
+        self.other_keys.clear();
+        self.replaced.clear();
+        Ok(db)
+    }
+
     /// True when the file opens with `key`.
     pub fn has_key(&self, key: &DatabaseKey) -> bool {
         &self.key == key
@@ -544,6 +557,16 @@ impl Snapshot {
     /// costly a key derivation is refused before any key is tried
     /// ([crate::encryption::check_header]).
     pub fn parse(&self, bytes: &[u8]) -> Result<(Database, KeyChange), OpenError> {
+        self.open_copy(bytes).map(|(db, key_change, _)| (db, key_change))
+    }
+
+    /// [Snapshot::parse] for a file that may be another database, with the key
+    /// that opened it.
+    pub fn open(&self, bytes: &[u8]) -> Result<(Database, DatabaseKey), OpenError> {
+        self.open_copy(bytes).map(|(db, _, key)| (db, key))
+    }
+
+    fn open_copy(&self, bytes: &[u8]) -> Result<(Database, KeyChange, DatabaseKey), OpenError> {
         crate::encryption::check_header(bytes)?;
         let copy = hash(bytes);
         for (i, key) in self.keys.iter().enumerate() {
@@ -566,7 +589,7 @@ impl Snapshot {
                             continue;
                         }
                     };
-                    return Ok((db, key_change));
+                    return Ok((db, key_change, key.clone()));
                 }
                 Err(DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey)) => self.failed.add(key, copy),
                 Err(e) => return Err(open_error(&e)),

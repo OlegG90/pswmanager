@@ -83,13 +83,14 @@ impl Pass {
     pub fn shown(&self) -> Option<&ServiceSync> {
         self.services.iter().min_by_key(|s| match &s.result {
             Err(SyncError::OtherKey) => 0,
-            Err(SyncError::SignIn(_)) => 1,
-            Err(SyncError::Failed(_)) => 2,
-            Err(SyncError::Offline(_)) => 3,
-            Ok(Outcome::Paused) => 4,
-            Ok(Outcome::WaitingForUnlock) => 5,
-            Ok(Outcome::Merged(_)) => 6,
-            Ok(Outcome::UpToDate | Outcome::Uploaded | Outcome::Downloaded(_)) => 7,
+            Err(SyncError::OtherDatabase) => 1,
+            Err(SyncError::SignIn(_)) => 2,
+            Err(SyncError::Failed(_)) => 3,
+            Err(SyncError::Offline(_)) => 4,
+            Ok(Outcome::Paused) => 5,
+            Ok(Outcome::WaitingForUnlock) => 6,
+            Ok(Outcome::Merged(_)) => 7,
+            Ok(Outcome::UpToDate | Outcome::Uploaded | Outcome::Downloaded(_)) => 8,
         })
     }
 
@@ -194,7 +195,7 @@ mod tests {
             fs::copy(&first, path).unwrap();
             let known = device.store.read(|s| s.remote().cloned()).unwrap();
             let remote = Remote { location: Location::Folder { path: path.clone() }, ..known };
-            device.store.update(|s| s.current_mut().unwrap().add_remote(remote)).unwrap();
+            device.store.update(|s| s.current_mut().unwrap().join(remote)).unwrap();
         }
         let three = Three { device, paths };
         assert_eq!(three.sync().in_step(), 3);
@@ -339,7 +340,7 @@ mod tests {
         s.device.edit_here("Mail", "changed here");
         s.add_there(2, "From the USB drive");
         let location = Location::Document { uri: document.uri.clone(), name: document.name.clone() };
-        s.device.store.update(|st| st.current_mut().unwrap().add_remote(Remote { location, revision: None, synced: None })).unwrap();
+        s.device.store.update(|st| st.current_mut().unwrap().join(Remote { location, revision: None, synced: None })).unwrap();
         let ours = || s.device.store.read(|st| behind(st.current().unwrap()).len());
         std::thread::scope(|threads| {
             let syncing = threads.spawn(|| s.sync());

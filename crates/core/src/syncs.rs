@@ -55,6 +55,8 @@ impl Report {
 
 /// [Syncs::first]'s answer when the remote file is on a key this phone does not know.
 pub const OTHER_KEY: &str = "The remote file has another master password or key file";
+/// The same for one that is another database.
+pub const OTHER_DATABASE: &str = "The remote file is another database";
 
 /// The answer to a change asked for while a sync runs.
 const SYNC_RUNNING: &str = "A sync is running; try again in a moment";

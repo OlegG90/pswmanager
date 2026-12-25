@@ -6,6 +6,7 @@
 
 use crate::dbfile::{hash_hex, same_file, remote_bak, sibling, BAK};
 use crate::encryption::check_header;
+use crate::identity::Identity;
 use crate::remote::{Location, Remote, RemoteError};
 use crate::session::Session;
 use crate::store::{self, Store};
@@ -36,6 +37,9 @@ pub enum SyncError {
     /// The remote file opens with none of the keys known: another device
     /// changed the key. The user is asked for it once.
     OtherKey,
+    /// The file there is another database: the user is asked what to do with
+    /// the two ([crate::join]).
+    OtherDatabase,
     Failed(String),
 }
 
@@ -70,10 +74,16 @@ pub(crate) fn cannot_open(why: impl std::fmt::Display) -> SyncError {
 /// absent (#412). A database already synced there pauses, local-only, until
 /// the store is turned back on or syncing stops.
 fn store_off(store: &Store, location: &Location) -> Option<String> {
-    if !crate::modules::is_off(store, "stores", location.kind()) {
-        return None;
-    }
-    Some(crate::modules::store_turned_off(&capitalized(location.name())))
+    turned_off(store, location.kind(), location.name())
+}
+
+/// Refuses a service whose store is turned off, as [store_off].
+pub(crate) fn service_on(store: &Store, service: &crate::remote::Service) -> Result<(), SyncError> {
+    turned_off(store, service.id(), service.name()).map_or(Ok(()), |off| Err(SyncError::Failed(off)))
+}
+
+fn turned_off(store: &Store, id: &str, name: &str) -> Option<String> {
+    crate::modules::is_off(store, "stores", id).then(|| crate::modules::store_turned_off(&capitalized(name)))
 }
 
 /// `name` ("the folder", "Dropbox") as a sentence starts with it.
@@ -231,6 +241,18 @@ pub fn link(
     choice: Option<LinkChoice>,
     key: Option<&crate::dbfile::Snapshot>,
 ) -> Result<bool, String> {
+    link_file(store, file, location, choice, key, true)
+}
+
+/// [link]; without `others_too`, only with a copy of the same database.
+fn link_file(
+    store: &Store,
+    file: &Path,
+    location: crate::remote::Location,
+    choice: Option<LinkChoice>,
+    key: Option<&crate::dbfile::Snapshot>,
+    others_too: bool,
+) -> Result<bool, String> {
     if let Some(off) = store_off(store, &location) {
         return Err(off);
     }
@@ -239,8 +261,14 @@ pub fn link(
     // With the database unlocked, the remote file must open with its key:
     // otherwise every sync would fail, or Keep this file would replace a
     // database with other credentials.
-    if let Some(key) = key {
-        key.parse(&bytes).map_err(|e| format!("The remote file does not open with this database's key ({e})"))?;
+    let theirs = match key {
+        Some(key) => Some(key.parse(&bytes).map_err(|e| format!("The remote file does not open with this database's key ({e})"))?.0),
+        None => None,
+    };
+    let theirs = theirs.as_ref().map(Identity::of);
+    let other = theirs.filter(|theirs| store.read(|s| s.databases.iter().any(|d| d.file == file && !d.is_same(theirs))));
+    if other.is_some() && !others_too {
+        return Err("That file is another database, not this one".into());
     }
     let (revision, synced) = if hash_hex(&bytes) == local {
         (Some(revision), Some(local))
@@ -264,6 +292,8 @@ pub fn link(
         .update(|s| {
             if let Some(known) = s.databases.iter_mut().find(|d| d.file == file) {
                 known.set_remote(Some(store::Remote { location, revision, synced }));
+                // The person chose to put the two together: the sync does.
+                known.ids.extend(other.iter().map(|other| other.own().to_string()));
             }
         })
         .map_err(|e| format!("Cannot save the sync state: {e}"))?;
@@ -276,13 +306,14 @@ pub fn link(
 /// here goes up as before. Another file is linked in its place and merged. With
 /// the database unlocked (`key`) it must open with its key; one that locked
 /// behind the file picker merges at the next unlock, which tries the key then.
+/// Another database is refused, as the person was picking this one.
 /// True when it is another file.
 pub fn choose_again(store: &Store, location: crate::remote::Location, key: Option<&crate::dbfile::Snapshot>) -> Result<bool, String> {
     let (working, state) = synced(store).ok_or("The database is not synced")?;
     if state.location == location {
         return Ok(false);
     }
-    link(store, &working, location, Some(LinkChoice::Merge), key)?;
+    link_file(store, &working, location, Some(LinkChoice::Merge), key, false)?;
     Ok(true)
 }
 
@@ -352,7 +383,11 @@ pub fn take_remote_with_key(store: &Store, working: &Path, key: &keepass::Databa
     let behind = behind(&known);
     let mut opened = None;
     for (location, file) in changed {
-        if check_header(&file.0).is_err() || keepass::Database::parse(&file.0, key.clone()).is_err() {
+        if check_header(&file.0).is_err() {
+            continue;
+        }
+        // Another database there is never taken for this one: it is asked about once this is unlocked.
+        if !keepass::Database::parse(&file.0, key.clone()).is_ok_and(|db| known.is_same(&Identity::of(&db))) {
             continue;
         }
         // One that has every change made here is taken before one that lacks some.
@@ -402,6 +437,14 @@ fn taken_from(store: &Store, working: &Path, from: store::Remote) -> Result<(), 
     })
 }
 
+/// Keeps the ids of the database at `working`, unlocked now ([Known::is_same]).
+/// Not saved, it is kept at the next unlock.
+///
+/// [Known::is_same]: crate::store::Known
+pub(crate) fn remember_identity(store: &Store, working: &Path, identity: &Identity) {
+    let _ = store.update_if(|s| s.databases.iter_mut().find(|d| d.file == working).is_some_and(|d| d.remember_ids(identity)));
+}
+
 /// Downloads the working copy again when it is missing (deleted, or a new PC
 /// with a copied state file), so unlocking has a file to open: from the first
 /// service that gives it.
@@ -445,6 +488,7 @@ pub(crate) fn describe(store: &Store, location: &Location, result: &Result<Outco
         Err(SyncError::Offline(message)) if waiting() => (format!("Offline — changes waiting ({message})"), true),
         Err(SyncError::Offline(message)) => (format!("Offline ({message})"), true),
         Err(SyncError::SignIn(message)) => (message.clone(), true),
+        Err(SyncError::OtherDatabase) => (format!("Another database is in {name} under this name: stop syncing, and choose it again to merge the two or keep one"), true),
         Err(SyncError::OtherKey) => (format!("The file in {name} has another master password or key file"), true),
         Err(SyncError::Failed(message)) => (format!("Sync failed: {message}"), true),
     }
