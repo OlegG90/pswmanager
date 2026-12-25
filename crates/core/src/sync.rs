@@ -656,7 +656,10 @@ mod tests {
         check_again(&phone.store);
         assert!(phone.sync().is_ok());
         assert!(phone.uses_key("new"));
+        // The phone's file holds the same as this PC's: whichever has the smaller hash, both take it.
         assert!(s.sync().is_ok());
+        assert!(phone.sync().is_ok());
+        assert_eq!(s.sync(), Ok(Outcome::UpToDate));
         // Later (`MasterKeyChanged` is kept to the second), the phone changes it back.
         std::thread::sleep(std::time::Duration::from_millis(1100));
         phone.session.with_mut(|v| v.change_key((Some("new"), None), Some("test"), None)).unwrap();
