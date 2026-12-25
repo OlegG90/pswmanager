@@ -439,10 +439,7 @@ pub fn apply_with_files(
 ) -> Result<EntryId, String> {
     let before = id.and_then(|id| db.entry(id)).map(|e| (*e).clone());
     let (id, filed) = apply_tracked(db, id, data, hidden)?;
-    if change_files(db, id, changes)? {
-        if let Some(before) = before.filter(|_| !filed) {
-            file_in_history(db, id, before);
-        }
+    if change_files(db, id, changes, before.filter(|_| !filed))? {
         trim_history(db, id);
     }
     Ok(id)
@@ -497,15 +494,15 @@ pub fn check_icon_image(bytes: &[u8]) -> Result<(), String> {
     }
 }
 
-/// Makes `changes` to the entry's files, leaving its history to the caller;
-/// true when anything changed. Removals go first, then renames (all at once,
-/// so a chain like c→d, a→c or a swap works), then new files, so a name one
-/// frees can be taken by another.
+/// Makes `changes` to the entry's files; true when anything changed. `before`
+/// is the version they replace, none when it is in the history already
+/// (trimming that is left to the caller). Removals go first, then renames
+/// (all at once, so a chain like c→d, a→c or a swap works), then new files,
+/// so a name one frees can be taken by another.
 /// keepass-rs cannot rename a file: a renamed file is let go of (history
-/// keeps it, see [drop_attachments]) and its content attached under the new
-/// name. A new file never replaces one: keepass-rs would take the old one
-/// from the history too.
-fn change_files(db: &mut Database, id: EntryId, changes: &[FileEdit]) -> Result<bool, String> {
+/// keeps it) and its content attached under the new name. A new file never
+/// replaces one: it gets a free name.
+fn change_files(db: &mut Database, id: EntryId, changes: &[FileEdit], before: Option<Entry>) -> Result<bool, String> {
     let entry = db.entry(id).ok_or(NOT_FOUND)?;
     for change in changes {
         if let FileChange::Add { content, .. } = change {
@@ -541,8 +538,10 @@ fn change_files(db: &mut Database, id: EntryId, changes: &[FileEdit]) -> Result<
             return Err(format!("The entry already has a file named \"{to}\""));
         }
     }
-    let mut changed = !freed.is_empty();
-    drop_attachments(db, id, &freed);
+    if freed.is_empty() && !changes.iter().any(|c| matches!(c, FileChange::Add { .. })) {
+        return Ok(false);
+    }
+    drop_attachments(db, id, &freed, before);
     for (_, to, value) in renamed {
         db.entry_mut(id).expect("checked above").add_attachment(to, value);
     }
@@ -550,9 +549,8 @@ fn change_files(db: &mut Database, id: EntryId, changes: &[FileEdit]) -> Result<
         let FileChange::Add { name, content } = change else { continue };
         let name = free_name(&db.entry(id).expect("checked above"), name);
         db.entry_mut(id).expect("checked above").add_attachment(name, Value::protected(content.to_vec()));
-        changed = true;
     }
-    Ok(changed)
+    Ok(true)
 }
 
 /// A file of `len` bytes can be attached: up to [MAX_ATTACHMENT].
@@ -579,25 +577,18 @@ fn free_name(entry: &EntryRef<'_>, name: &str) -> String {
     (2..).map(|n| format!("{stem} ({n}){extension}")).find(|n| entry.attachment_by_name(n).is_none()).expect("a free name")
 }
 
-/// Takes files off the entry's current version, leaving them in the
-/// database for the versions in history that still have them.
-/// keepass-rs cannot do that: it drops a file from the database as soon as
-/// the current version lets go of it, even while history refers to it. So the
-/// files are removed on a copy of the database and only the entry is taken
-/// from it: it refers to the same files as before, minus these.
-fn drop_attachments(db: &mut Database, id: EntryId, names: &[String]) {
-    if names.is_empty() {
-        return;
+/// Takes files off the entry's current version, after `before`, the version
+/// that has them, went into the history (none when it is there already).
+/// In this order only: keepass-rs drops a file from the database as soon as
+/// no version of the entry refers to it.
+fn drop_attachments(db: &mut Database, id: EntryId, names: &[String], before: Option<Entry>) {
+    if let Some(before) = before {
+        file_in_history(db, id, before);
     }
-    let mut scratch = db.clone();
-    {
-        let mut entry = scratch.entry_mut(id).expect("checked by the caller");
-        for name in names {
-            entry.remove_attachment_by_name(name);
-        }
+    let mut entry = db.entry_mut(id).expect("checked by the caller");
+    for name in names {
+        entry.remove_attachment_by_name(name);
     }
-    let updated = (*scratch.entry(id).expect("checked by the caller")).clone();
-    *db.entry_mut(id).expect("checked by the caller") = updated;
 }
 
 /// Files `before` into the entry's history, as a tracked edit does.
@@ -609,8 +600,9 @@ fn file_in_history(db: &mut Database, id: EntryId, before: Entry) {
 
 /// Gives `theirs`' entry the files of `ours`, the newer version: files it
 /// lacks are added, and files `ours` does not have leave its current version
-/// (they stay in history). Returns true when anything changed.
-fn take_attachments(theirs: &mut Database, ours: &EntryRef<'_>) -> bool {
+/// (they stay in history). `before` is the version this replaces, none when it
+/// is in the history already. Returns true when anything changed.
+fn take_attachments(theirs: &mut Database, ours: &EntryRef<'_>, before: Option<Entry>) -> bool {
     let id = ours.id();
     let Some(t) = theirs.entry(id) else { return false };
     let wanted: Vec<(String, Value<Vec<u8>>)> = ours.attachments_named().map(|(name, a)| (name.to_string(), a.data.clone())).collect();
@@ -622,7 +614,7 @@ fn take_attachments(theirs: &mut Database, ours: &EntryRef<'_>) -> bool {
     if extra.is_empty() && missing.is_empty() {
         return false;
     }
-    drop_attachments(theirs, id, &extra);
+    drop_attachments(theirs, id, &extra, before);
     // Every name is free now: a file by that name with other content was extra.
     for (name, data) in missing {
         theirs.entry_mut(id).expect("checked above").add_attachment(name, data);
@@ -891,12 +883,9 @@ pub fn keep_newer(theirs: &mut Database, ours: &Database) -> Vec<EntryId> {
         // changes the fields, not the tags alone (a history already at its
         // limit keeps its length, so the length cannot tell).
         let filed = before.as_ref().is_some_and(|b| theirs.entry(id).is_some_and(|t| t.fields != b.fields));
-        if took.content() && take_attachments(theirs, &e) {
-            // Their version goes to history, unless changing the fields already put it there.
-            if let Some(before) = before.clone().filter(|_| !filed) {
-                file_in_history(theirs, id, before);
-                trim_history(theirs, id);
-            }
+        // Their version goes to history, unless changing the fields already put it there.
+        if took.content() && take_attachments(theirs, &e, before.clone().filter(|_| !filed)) {
+            trim_history(theirs, id);
         }
         if theirs.entry(id).map(|t| (*t).clone()) == before {
             continue;
@@ -1154,8 +1143,7 @@ pub fn restore_version(db: &mut Database, id: EntryId, index: usize, saved: Opti
     apply(db, Some(id), &data, hidden)?;
     // When only the files differ, apply changed nothing and filed nothing.
     let filed = db.entry(id).and_then(|e| e.history.as_ref().and_then(|h| h.get_entries().first().cloned())).is_some_and(|newest| newest == before);
-    if take_attachments(db, &version) && !filed {
-        file_in_history(db, id, before);
+    if take_attachments(db, &version, (!filed).then_some(before)) {
         trim_history(db, id);
     }
     Ok(())

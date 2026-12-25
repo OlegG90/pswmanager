@@ -660,8 +660,8 @@ PswManager speaks KeePassXC's protocol, so no extension of its own is needed.
   content never passes through the window. A name the entry already uses gets a number (`scan (2).pdf`)
   rather than replacing the file. A file another device removed meanwhile needs nothing to remove, and a
   new name for it has nothing left to name. A removed file stays in the database for the history version that has it:
-  keepass-rs would drop it from the database's file pool although that version still uses it, so the file
-  is removed on a copy of the database and only the entry is taken from it.
+  keepass-rs drops a file no version uses from the database's file pool, so the previous version goes into
+  the history before the file is taken off the entry.
   keepass-rs cannot rename a file either: renaming lets the entry go of the file the same way and attaches
   its content under the new name (history keeps the old name). Renaming to a name another file of the
   entry has is refused.
