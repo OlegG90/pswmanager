@@ -9,6 +9,7 @@ use crate::session::Session;
 use crate::store::{self, Store};
 use crate::sync::{cannot_open, synced, Outcome, SyncError};
 use crate::syncs::OTHER_KEY;
+use crate::vault::Tie;
 use keepass::Database;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -262,7 +263,20 @@ impl<'a> Hooks<'a> {
     /// database and the working copy, merged with this device's changes or
     /// not; false when the working copy changed since, or the database was
     /// locked meanwhile.
+    /// Of two files that tell the same the one with the smaller hash stays,
+    /// on every device: devices that reached different stores make such files,
+    /// and would go on replacing each other's.
     fn take(&self, read: Read, raw: &[u8], merge: bool) -> Result<bool, String> {
+        if matches!(read.key_change, KeyChange::Same) && hash_hex(&self.bytes()?) < read.hash {
+            if let Some(tie) = self.session.read(|v| v.tie(&read.since, &read.theirs, merge)).ok().flatten() {
+                if tie == Tie::Undecided {
+                    self.keep_remote(raw)?;
+                }
+                // SyncKit finds the working copy as it was and sends it.
+                *self.taken.borrow_mut() = Some(Outcome::Uploaded);
+                return Ok(true);
+            }
+        }
         let taken = self.session.with_mut(|v| v.take_remote(&read.since, read.theirs, read.key_change, raw, merge));
         let outcome = match taken {
             Ok(Some(outcome)) => outcome,
@@ -271,11 +285,15 @@ impl<'a> Hooks<'a> {
             Err(message) => return Err(self.fail(SyncError::Failed(message))),
         };
         if matches!(outcome, Outcome::Merged(_)) {
-            // What the upload replaces, in case the merge got it wrong.
-            fs::write(sibling(self.working, REMOTE_BAK), raw).map_err(|e| self.fail(SyncError::Failed(format!("Cannot keep the remote copy: {e}"))))?;
+            self.keep_remote(raw)?;
         }
         *self.taken.borrow_mut() = Some(outcome);
         Ok(true)
+    }
+
+    /// Keeps the remote file an upload replaces, in case the merge got it wrong.
+    fn keep_remote(&self, raw: &[u8]) -> Result<(), String> {
+        fs::write(sibling(self.working, REMOTE_BAK), raw).map_err(|e| self.fail(SyncError::Failed(format!("Cannot keep the remote copy: {e}"))))
     }
 
     /// The remote file `verify` read, if `raw` is that file.

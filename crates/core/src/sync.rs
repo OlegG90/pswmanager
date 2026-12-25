@@ -1079,4 +1079,222 @@ mod tests {
         // The old key still opens this copy, with its change.
         assert!(Vault::open_current(&s.store, &working, key()).is_ok());
     }
+
+    /// A device whose database syncs with two files, one at a time: the state
+    /// keeps one remote file, so each one's part of it is swapped in for its pass.
+    struct TwoStores {
+        device: Setup,
+        remotes: [store::Remote; 2],
+    }
+
+    impl TwoStores {
+        /// This PC and another device, both in step with the same two files.
+        fn pair() -> (TwoStores, TwoStores) {
+            let pc = setup();
+            let second = pc.remote.path.with_file_name("second.kdbx");
+            fs::copy(&pc.remote.path, &second).unwrap();
+            let phone = pc.other_device();
+            let both = |device: Setup| {
+                let first = device.store.read(|st| st.remote().cloned()).unwrap();
+                let other = store::Remote { location: Location::Folder { path: second.clone() }, ..first.clone() };
+                let mut device = TwoStores { device, remotes: [first, other] };
+                assert!(device.quiet([0, 1]));
+                device
+            };
+            (both(pc), both(phone))
+        }
+
+        fn path(&self, at: usize) -> PathBuf {
+            let Location::Folder { path } = &self.remotes[at].location else { unreachable!() };
+            path.clone()
+        }
+
+        /// Runs `with` with the state on the file `at`.
+        fn on<T>(&mut self, at: usize, with: impl FnOnce(&Setup) -> T) -> T {
+            let store = &self.device.store;
+            store.update(|st| st.current_mut().unwrap().remote = Some(self.remotes[at].clone())).unwrap();
+            let done = with(&self.device);
+            self.remotes[at] = store.read(|st| st.remote().cloned()).unwrap();
+            done
+        }
+
+        fn sync(&mut self, at: usize) -> Result<Outcome, SyncError> {
+            let folder = Folder { path: self.path(at) };
+            self.on(at, |d| sync(&folder, &d.store, &d.session))
+        }
+
+        /// Syncs with both files in `order`; true when neither had anything to do.
+        fn quiet(&mut self, order: [usize; 2]) -> bool {
+            order.map(|at| self.sync(at).unwrap() == Outcome::UpToDate) == [true, true]
+        }
+    }
+
+    /// Syncs both devices until nothing is left to do, a whole device at a
+    /// time or, `in_turn`, a file each, and checks they ended on one file.
+    fn settle(pc: &mut TwoStores, phone: &mut TwoStores, phones_order: [usize; 2], in_turn: bool) {
+        let settled = (0..6).any(|_| {
+            if in_turn {
+                [0, 1].map(|i| [pc.sync(i), phone.sync(phones_order[i])]) == [[Ok(Outcome::UpToDate), Ok(Outcome::UpToDate)], [Ok(Outcome::UpToDate), Ok(Outcome::UpToDate)]]
+            } else {
+                [pc.quiet([0, 1]), phone.quiet(phones_order)] == [true, true]
+            }
+        });
+        assert!(settled, "the devices go on writing over each other");
+        assert_eq!(fs::read(pc.path(0)).unwrap(), fs::read(pc.path(1)).unwrap());
+    }
+
+    /// Both devices edit, each with only one of the files in reach.
+    fn edited_apart() -> (TwoStores, TwoStores) {
+        let (mut pc, mut phone) = TwoStores::pair();
+        pc.device.edit_here("Mail", "from the PC");
+        assert_eq!(pc.sync(0), Ok(Outcome::Uploaded));
+        // Times are kept to the second.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        phone.device.edit_here("Mail", "from the phone");
+        assert_eq!(phone.sync(1), Ok(Outcome::Uploaded));
+        (pc, phone)
+    }
+
+    #[test]
+    fn devices_that_reached_different_stores_end_on_one_file() {
+        for (order, in_turn) in [([0, 1], false), ([1, 0], false), ([0, 1], true), ([1, 0], true)] {
+            let (mut pc, mut phone) = edited_apart();
+            settle(&mut pc, &mut phone, order, in_turn);
+            for device in [&pc.device, &phone.device] {
+                assert_eq!(device.password_here("Mail"), "from the phone");
+                let versions = device.session.read(|v| {
+                    let id = v.listing().entries.into_iter().find(|e| e.title == "Mail").unwrap().id;
+                    v.history(&id).unwrap().len()
+                });
+                assert_eq!(versions, Ok(2), "the edit that lost is in the history");
+            }
+        }
+    }
+
+    #[test]
+    fn a_key_changed_with_one_store_in_reach_ends_in_both() {
+        let (mut pc, mut phone) = TwoStores::pair();
+        let new = || DatabaseKey::new().with_password("new");
+        pc.device.session.with_mut(|v| v.change_key((Some("test"), None), Some("new"), None)).unwrap();
+        assert_eq!(pc.sync(0), Ok(Outcome::Uploaded));
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        phone.device.edit_here("Mail", "from the phone");
+        assert_eq!(phone.sync(1), Ok(Outcome::Uploaded));
+        assert_eq!(phone.sync(0), Err(SyncError::OtherKey));
+        pc.quiet([0, 1]);
+        phone.device.session.with_mut(|v| v.remember_key(new())).unwrap();
+        for at in [0, 1] {
+            phone.on(at, |d| check_again(&d.store));
+        }
+        settle(&mut pc, &mut phone, [0, 1], false);
+        assert!(pc.device.uses_key("new") && phone.device.uses_key("new"));
+        assert!(Vault::open(&pc.path(1), Some("new"), None).is_ok());
+        assert_eq!(pc.device.password_here("Mail"), "from the phone");
+    }
+
+    #[test]
+    fn a_file_that_differs_in_anything_is_taken_whatever_its_hash() {
+        // Written again and again, so its hash falls on both sides of ours.
+        for n in 0..8 {
+            let s = setup();
+            s.elsewhere(|db| db.meta.color = format!("#00000{n}").parse().ok());
+            let theirs = fs::read(&s.remote.path).unwrap();
+            assert!(matches!(s.sync(), Ok(Outcome::Downloaded(_))));
+            assert_eq!(fs::read(&s.remote.path).unwrap(), theirs);
+        }
+    }
+
+    #[test]
+    fn of_two_files_with_the_same_data_the_smaller_hash_stays() {
+        let mut kept = [false, false];
+        for _ in 0..40 {
+            let s = setup();
+            s.elsewhere(|_| ());
+            s.sync().unwrap();
+            let ours = fs::read(&s.remote.path).unwrap();
+            s.elsewhere(|_| ()); // saved again as it is, with new random bytes
+            let theirs = fs::read(&s.remote.path).unwrap();
+            let smaller = hash_hex(&ours) < hash_hex(&theirs);
+            assert_eq!(s.sync(), Ok(if smaller { Outcome::Uploaded } else { Outcome::Downloaded(Vec::new()) }));
+            assert_eq!(fs::read(&s.remote.path).unwrap(), if smaller { ours } else { theirs });
+            assert_eq!(s.sync(), Ok(Outcome::UpToDate));
+            kept[usize::from(smaller)] = true;
+            if kept == [true, true] {
+                return;
+            }
+        }
+        panic!("one side only was tried: {kept:?}");
+    }
+
+    /// Changes the remote file `at` as another program on the same key does.
+    fn changed_in(device: &TwoStores, at: usize, change: impl FnOnce(&mut Database)) {
+        let mut db = Database::open(&mut File::open(device.path(at)).unwrap(), key()).unwrap();
+        change(&mut db);
+        db.config.version = keepass::config::DatabaseVersion::KDB4(1);
+        db.save(&mut File::create(device.path(at)).unwrap(), key()).unwrap();
+    }
+
+    #[test]
+    fn a_difference_only_in_a_group_a_setting_or_a_deletion_reaches_both_stores() {
+        let later = || Some(keepass::db::Times::now() + chrono::Duration::seconds(5));
+        for order in [[0, 1], [1, 0]] {
+            let (mut pc, mut phone) = TwoStores::pair();
+            let gone = uuid::Uuid::from_u128(7);
+            let mut group = None;
+            changed_in(&pc, 0, |db| {
+                let id = db.iter_all_groups().find(|g| g.parent().is_some()).unwrap().id();
+                let mut g = db.group_mut(id).unwrap();
+                g.name = "Renamed".into();
+                g.times.last_modification = later();
+                group = Some(id);
+                db.deleted_objects.insert(gone, later());
+            });
+            changed_in(&pc, 1, |db| {
+                db.meta.database_name = Some("Named elsewhere".into());
+                db.meta.database_name_changed = later();
+                db.root_mut().add_group().name = "Empty".into();
+            });
+            assert!(matches!(pc.sync(0), Ok(Outcome::Downloaded(_))));
+            assert!(matches!(phone.sync(1), Ok(Outcome::Downloaded(_))));
+            settle(&mut pc, &mut phone, order, false);
+            for at in [0, 1] {
+                let db = Database::open(&mut File::open(pc.path(at)).unwrap(), key()).unwrap();
+                assert_eq!(db.group(group.unwrap()).unwrap().name, "Renamed");
+                assert!(db.deleted_objects.contains_key(&gone));
+                assert_eq!(db.meta.database_name.as_deref(), Some("Named elsewhere"));
+                assert_eq!(db.iter_all_groups().filter(|g| g.name == "Empty").count(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn differences_no_time_tells_of_do_not_go_round_for_ever() {
+        use crate::encryption::{Cipher, Encryption, Kdf};
+        let encrypted = |iterations| Encryption { cipher: Cipher::ChaCha20, kdf: Kdf::Argon2id, iterations, memory: 8 << 20, parallelism: 1 };
+        let (mut pc, mut phone) = TwoStores::pair();
+        for (at, iterations) in [(0, 2), (1, 3)] {
+            changed_in(&pc, at, |db| {
+                crate::encryption::apply(&mut db.config, &encrypted(iterations)).unwrap();
+                db.meta.last_selected_group = Some(uuid::Uuid::from_u128(iterations.into()));
+            });
+        }
+        assert!(matches!(pc.sync(0), Ok(Outcome::Downloaded(_))));
+        assert!(matches!(phone.sync(1), Ok(Outcome::Downloaded(_))));
+        settle(&mut pc, &mut phone, [0, 1], false);
+        let kept = [&pc, &phone].map(|d| d.device.store.read(|st| sibling(st.current.as_ref().unwrap(), crate::dbfile::REMOTE_BAK).exists()));
+        assert!(kept.contains(&true), "the file that gave way is kept");
+    }
+
+    #[test]
+    fn encryption_changed_elsewhere_later_is_taken_in_a_merge() {
+        use crate::encryption::{Cipher, Encryption, Kdf};
+        let s = setup();
+        let phone = s.other_device();
+        let wanted = Encryption { cipher: Cipher::ChaCha20, kdf: Kdf::Argon2id, iterations: 2, memory: 8 << 20, parallelism: 1 };
+        phone.session.with_mut(|v| v.set_encryption(&wanted)).unwrap();
+        assert_eq!(phone.sync(), Ok(Outcome::Uploaded));
+        s.edit_here("Mail", "from the PC");
+        assert!(matches!(s.sync(), Ok(Outcome::Merged(_))));
+        assert_eq!(s.session.read(|v| v.settings().encryption).unwrap(), wanted);
+    }
 }

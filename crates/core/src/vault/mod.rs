@@ -2,7 +2,7 @@
 //! summaries without secrets, a secret only when asked for one field, and a
 //! whole entry only while it is being edited.
 
-use crate::dbfile::{DbFile, KeyChange, OpenError, Read, SaveError, Snapshot};
+use crate::dbfile::{same_content, DbFile, KeyChange, OpenError, Read, SaveError, Snapshot};
 use crate::edit::{self, EntryData, Taking, NOT_FOUND};
 use crate::sync::Outcome;
 use crate::{autotype, browser, encryption, icons, otp};
@@ -48,6 +48,17 @@ impl EntryChoice {
             username: username.unwrap_or_default().to_string(),
         }
     }
+}
+
+/// Two versions of the database neither of which has anything for the other
+/// ([Vault::tie]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Tie {
+    /// They hold the same data.
+    Same,
+    /// They differ in something no time tells the newer version of (an icon
+    /// no entry uses, say, or edits made within the same second).
+    Undecided,
 }
 
 pub struct Vault {
@@ -294,7 +305,15 @@ impl Vault {
     /// Saves the database with another cipher and / or key derivation, as a
     /// change on the file as it is now.
     pub fn set_encryption(&mut self, wanted: &encryption::Encryption) -> Result<(), String> {
-        self.change(|db, _| encryption::apply(&mut db.config, wanted))
+        self.change(|db, _| {
+            let before = encryption::of(&db.config);
+            encryption::apply(&mut db.config, wanted)?;
+            // KeePass keeps no time of its own for it; a merge asks which device changed it later.
+            if encryption::of(&db.config) != before {
+                db.meta.settings_changed = Some(keepass::db::Times::now());
+            }
+            Ok(())
+        })
     }
 
     /// Saves the database with a new master password and / or key file (at
@@ -419,6 +438,36 @@ impl Vault {
         self.db = theirs;
         self.unsaved = false;
         Ok(Some(if rewritten { Outcome::Merged(changed) } else { Outcome::Downloaded(changed) }))
+    }
+
+    /// How this database compares with the remote file `theirs`, on the same
+    /// key, when neither has anything a merge would give the other: which of
+    /// the two files stays is then the caller's choice, the same on every
+    /// device. `None` when they are to be merged or taken, or the working copy
+    /// is not this database (written since `since`, or with changes to write).
+    /// `both_changed`: this device changed its file since the last sync too.
+    pub fn tie(&self, since: &Snapshot, theirs: &Database, both_changed: bool) -> Option<Tie> {
+        if self.unsaved || !self.file.as_ref()?.is_at(since) {
+            return None;
+        }
+        if same_content(theirs, &self.db) {
+            return Some(Tie::Same);
+        }
+        // Only there: a change no time tells of is simply taken.
+        if !both_changed {
+            return None;
+        }
+        let mut ours = self.db.clone();
+        if encryption::undecided(theirs, &ours) {
+            ours.config = theirs.config.clone();
+        }
+        let adds_nothing = |from: &Database, to: &Database| {
+            let mut merged = to.clone();
+            edit::keep_ours(&mut merged, from, Taking::Merged, false);
+            edit::trim_all_history(&mut merged); // as saving does
+            same_content(&merged, to)
+        };
+        (adds_nothing(&ours, theirs) && adds_nothing(theirs, &ours)).then_some(Tie::Undecided)
     }
 
     fn file(&self) -> Result<&DbFile, String> {

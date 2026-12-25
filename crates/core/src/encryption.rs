@@ -2,6 +2,7 @@
 //! and the key derivation (KDF) with its parameters, kept in the file's
 //! header.
 
+use chrono::NaiveDateTime;
 use keepass::config::{DatabaseConfig, KdfConfig, OuterCipherConfig};
 use keepass::{Database, DatabaseKey};
 use serde::{Deserialize, Serialize};
@@ -108,16 +109,30 @@ pub fn unlock_time(wanted: &Encryption) -> Result<Duration, String> {
 }
 
 /// Keeps this device's encryption in a database from another device
-/// (`theirs`) that a merge writes: the encryption goes with the key, so it
-/// stays this device's unless the other device changed its key later
-/// (`MasterKeyChanged`). True when it changed anything.
-pub fn keep_ours(theirs: &mut Database, ours: &Database) -> bool {
-    if theirs.meta.master_key_changed > ours.meta.master_key_changed || of(&theirs.config) == of(&ours.config) {
+/// (`theirs`, on an `older_key` or not) that a merge writes: the encryption
+/// goes with the key, so it stays this device's unless the other device
+/// changed its key later (`MasterKeyChanged`), or its settings, the
+/// encryption among them, on the same key (`SettingsChanged`). True when it
+/// changed anything.
+pub fn keep_ours(theirs: &mut Database, ours: &Database, older_key: bool) -> bool {
+    let newer_there = !older_key && changed_at(theirs) > changed_at(ours);
+    if newer_there || of(&theirs.config) == of(&ours.config) {
         return false;
     }
     theirs.config.outer_cipher_config = ours.config.outer_cipher_config.clone();
     theirs.config.kdf_config = ours.config.kdf_config.clone();
     true
+}
+
+/// When the database's encryption changed, as far as the file says: with its
+/// key, or later with its settings.
+fn changed_at(db: &Database) -> (Option<NaiveDateTime>, Option<NaiveDateTime>) {
+    (db.meta.master_key_changed, db.meta.settings_changed)
+}
+
+/// True when the two are encrypted differently and no time says which is newer.
+pub fn undecided(a: &Database, b: &Database) -> bool {
+    changed_at(a) == changed_at(b) && of(&a.config) != of(&b.config)
 }
 
 /// A database file's header asks for a key derivation beyond the ceilings
@@ -305,15 +320,24 @@ pub mod tests {
         let (mut theirs, mut ours) = (Database::new(), Database::new());
         apply(&mut ours.config, &argon2id(16)).unwrap();
         let other = theirs.clone();
-        assert!(keep_ours(&mut theirs, &ours));
+        assert!(undecided(&theirs, &ours));
+        assert!(keep_ours(&mut theirs, &ours, false));
         assert_eq!(of(&theirs.config), argon2id(16));
-        assert!(!keep_ours(&mut theirs, &ours));
+        assert!(!keep_ours(&mut theirs, &ours, false));
 
         // The other device changed its key later: its encryption goes with it.
-        let mut theirs = other;
+        let mut theirs = other.clone();
         theirs.meta.master_key_changed = Some(keepass::db::Times::now());
-        assert!(!keep_ours(&mut theirs, &ours));
+        assert!(!keep_ours(&mut theirs, &ours, false));
         assert_ne!(of(&theirs.config), argon2id(16));
+        // A copy on a key this device replaced, whatever time it says, does not.
+        assert!(keep_ours(&mut theirs, &ours, true));
+
+        // Its settings, on the same key: the encryption changed there later.
+        let mut theirs = other;
+        theirs.meta.settings_changed = Some(keepass::db::Times::now());
+        assert!(!keep_ours(&mut theirs, &ours, false));
+        assert!(!undecided(&theirs, &ours));
     }
 
     /// `file`, a KDBX 4 file keepass-rs wrote with Argon2, made to ask for

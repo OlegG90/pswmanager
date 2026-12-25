@@ -138,8 +138,8 @@ open database (unlocked: every change is a save), next to *Settings → Sync*.
   database does not have yet starts from KeePassXC's defaults. Argon2 memory above 256 MiB or an unlock
   slower than about 2 s on this PC (a **Test** button measures it: an empty database is written with these settings,
   which derives the key as an unlock does, and timed; saving measures it too when Test did not) warns that a phone may be slow or run out of
-  memory, and asks before saving. Saved and synced like an edit; a sync merge keeps this device's encryption
-  unless the other device changed its key later (see *Merge*).
+  memory, and asks before saving. Saved and synced like an edit; a sync merge keeps the
+  encryption changed later (see *Merge*).
 - **With sync**, a change of key syncs first, then the file with the new key goes up at once. While the
   database stays unlocked the app keeps the old key in memory to read a remote file another device changed
   meanwhile; after a lock, a remote file that does not open with the current key is reported, and the app
@@ -167,9 +167,11 @@ open database (unlocked: every change is a save), next to *Settings → Sync*.
   merged like an older file coming back, takes this device's key time and the encryption that goes with the
   key, and is written again with this device's key (a remote one kept as `.remote.bak` first).
 - **Merge:** each setting is matched by its own time (`DatabaseNameChanged`, `DatabaseDescriptionChanged`,
-  `DefaultUserNameChanged`, `SettingsChanged` for the history limits); the newer wins. The key follows
+  `DefaultUserNameChanged`, `RecycleBinChanged` for the recycle bin turned on or off, `SettingsChanged` for the history
+  limits, the colour and the advice on changing the key together); the newer wins. The key follows
   `MasterKeyChanged` the same way (back to a key the database was moved off only once the user gives it,
-  above), and the encryption goes with the key; with equal times, or none on the
+  above), and the encryption goes with the key and, on keys changed at the same time, with the newer
+  `SettingsChanged`, which changing the encryption in this app sets; with equal times, or none on the
   other side, the key and the encryption stay this device's. A file on this PC that another program changed on
   the same key is taken as it is now, its encryption too.
 
@@ -953,6 +955,18 @@ working copy has changed since that sync.
   the merge, and a new entry would no longer say when it was created. The window
   lists the entries that were merged. The remote file as it was before is kept as `<name>.kdbx.remote.bak`
   beside the database's file (the clouds also keep their own version history).
+- **Groups** are merged by their own times: one only this device has is added, unless it was deleted there
+  after its last change here; a newer name, icon, note or other detail is taken, and so is a newer place. Two
+  groups with one name in one place, made on two devices, are one group. A group deleted here (moved to the
+  bin) goes to the bin there, unless an entry in it was changed there later; an entry new or moved here goes
+  into its group under the name that group has there.
+- **The database's settings and encryption** are merged as *Database settings* says.
+- **Two equal versions:** devices can make files that hold the same data and differ in their bytes, and would
+  go on replacing each other's for ever. Of two such files on the same key, the one with the smaller SHA-256
+  is kept, on every device. A difference in an entry, a group, a setting, the encryption, custom data or a
+  deletion is merged, not settled by the hash. Only what no time tells the newer version of is settled so, and
+  only when both files changed since the last sync: an icon no entry uses, say, or two edits within the same
+  second. The remote file is then kept as `<name>.kdbx.remote.bak` before it is replaced.
 - **Upload is conditional:** it succeeds only if the remote file is still at the revision the decision was
   made on (Dropbox `update` mode with `rev`, OneDrive `If-Match`; Google Drive: the revision is checked
   right before the upload; a LAN file: its hash is checked before the rename). Otherwise the sync starts
@@ -1139,11 +1153,8 @@ question a row asks is answered, nothing is written to that service; the others 
 
 - The decision table above is applied to each service on its own, with its own last revision and hash. A pass
   that changed the working copy makes the services done before it due again, in the same sync.
-- **Two equal versions:** devices that reached different services make files that hold the same data and differ
-  in their bytes, and would go on swapping them for ever. When neither version has anything the other lacks and
-  both are on the same key, the one with the smaller SHA-256 is kept, on every device. Groups, the database's
-  settings, encryption, icons, custom data and deletions count as entries do: a difference in any of them is
-  merged, never settled by the hash.
+- **Two equal versions** are settled by their hash, as for one store (above): devices that reached different
+  services make them.
 - **A key change** goes to every service. One out of reach keeps the file on the old key, which the old password
   still opens, until it is reached; its status says that the new key is not there yet.
 - **Quit** uploads to every service at once, within the 10 s there are now; one that does not answer takes no time

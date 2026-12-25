@@ -3,11 +3,11 @@
 
 use crate::otp;
 use base64::Engine;
-use keepass::db::{fields, AutoType, AutoTypeAssociation, CustomIconId, Entry, EntryId, EntryRef, GroupId, History, Icon, Meta, Times, Value};
+use keepass::db::{fields, AutoType, AutoTypeAssociation, CustomIconId, Entry, EntryId, EntryRef, GroupId, GroupRef, History, Icon, Meta, Times, Value};
 use chrono::{NaiveDateTime, SecondsFormat, Timelike};
 use keepass::Database;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 /// KeePass keeps this many versions when the database does not say.
@@ -859,7 +859,7 @@ pub fn keep_newer(theirs: &mut Database, ours: &Database) -> Vec<EntryId> {
                 let their_place = path_of(theirs, t.parent().id());
                 let mut data = read(if newer_content { &e } else { &t }, their_place);
                 if our_place && !binned {
-                    data.group = path_of(ours, e.parent().id());
+                    data.group = place_in(theirs, ours, e.parent().id());
                 }
                 // Restored by our later edit, the entry leaves the bin when that edit was made.
                 let moved_at = match (our_place, moved) {
@@ -874,7 +874,7 @@ pub fn keep_newer(theirs: &mut Database, ours: &Database) -> Vec<EntryId> {
                 if deleted_after || binned {
                     continue;
                 }
-                (read(&e, path_of(ours, e.parent().id())), false, Took::New)
+                (read(&e, place_in(theirs, ours, e.parent().id())), false, Took::New)
             }
         };
         let before = theirs.entry(id).map(|t| (*t).clone());
@@ -897,6 +897,105 @@ pub fn keep_newer(theirs: &mut Database, ours: &Database) -> Vec<EntryId> {
     kept.extend(keep_deletions(theirs, ours));
     keep_templates_group(theirs, ours);
     kept
+}
+
+/// Where an entry of our `group` goes in `theirs`: the same group, whatever it
+/// is called or wherever it is there, or the one at the same path.
+fn place_in(theirs: &Database, ours: &Database, group: GroupId) -> Vec<String> {
+    let bin = theirs.meta.recyclebin_uuid.map(GroupId::from);
+    let there = theirs.group(group).is_some() && !bin.is_some_and(|bin| ancestors(theirs, group).contains(&bin));
+    path_of(if there { theirs } else { ours }, group)
+}
+
+/// Merges this device's groups into `theirs`, as [keep_newer] does entries:
+/// one `theirs` lacks is added unless it was deleted there after our last
+/// change of it, and one changed or moved here later is so there too. A group
+/// `theirs` has at the same place under another id is the same group. One
+/// deleted here (moved to the recycle bin) goes to the bin there, unless an
+/// entry in it was changed there later. True when `theirs` changed.
+fn keep_newer_groups(theirs: &mut Database, ours: &Database) -> bool {
+    let mut changed = false;
+    let our_bin = ours.recycle_bin().map(|g| g.id());
+    // Our groups and what each is in `theirs`; parents come before their children.
+    let mut there = HashMap::from([(ours.root().id(), theirs.root().id())]);
+    if let Some((mine, bin)) = our_bin.zip(theirs.recycle_bin().map(|g| g.id())) {
+        there.insert(mine, bin);
+    }
+    let mut waiting = VecDeque::from([ours.root().id()]);
+    while let Some(id) = waiting.pop_front() {
+        let Some(g) = ours.group(id) else { continue };
+        waiting.extend(g.group_ids());
+        let parent = g.parent().map(|p| p.id());
+        let binned = our_bin.is_some_and(|bin| id != bin && ancestors(ours, id).contains(&bin));
+        if let Some(t) = theirs.group(id) {
+            there.entry(id).or_insert(id);
+            let moved = parent.is_some() && g.times.location_changed > t.times.location_changed;
+            if g.times.last_modification > t.times.last_modification {
+                copy_group(theirs, id, &g);
+                changed = true;
+            }
+            if moved && !(binned && changed_in_group(theirs, id, g.times.location_changed)) {
+                let to = if parent == our_bin { Some(bin_group(theirs)) } else { parent.and_then(|p| there.get(&p).copied()) };
+                let mut group = theirs.group_mut(id).expect("found above");
+                // Refused where the two moves would put groups inside each other: theirs stands.
+                if to.is_some_and(|to| group.move_to(to).is_ok()) {
+                    group.times.location_changed = g.times.location_changed;
+                    changed = true;
+                }
+            }
+            continue;
+        }
+        let changed_at = g.times.last_modification.max(g.times.location_changed);
+        let deleted = theirs.deleted_objects.get(&id.uuid()).is_some_and(|at| at.is_none() || *at >= changed_at);
+        if there.contains_key(&id) || Some(id) == our_bin || binned || deleted {
+            continue;
+        }
+        let Some(to) = parent.and_then(|p| there.get(&p).copied()) else { continue };
+        let same_place = theirs.group(to).and_then(|p| p.groups().find(|c| c.name == g.name && ours.group(c.id()).is_none()).map(|c| c.id()));
+        if let Some(same) = same_place {
+            there.insert(id, same);
+            continue;
+        }
+        if theirs.group_mut(to).is_some_and(|mut p| p.add_group_with_id(id).is_ok()) {
+            copy_group(theirs, id, &g);
+            theirs.group_mut(id).expect("just added").times = g.times.clone();
+            theirs.deleted_objects.remove(&id.uuid());
+            there.insert(id, id);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Gives the group `id` of `theirs` what `ours` says of it, and when it was
+/// said; its place and what is in it stay.
+fn copy_group(theirs: &mut Database, id: GroupId, ours: &GroupRef<'_>) {
+    let custom = ours.custom_icon().map(|icon| (pooled_icon(theirs, &icon.data), icon.data.clone()));
+    let Some(mut group) = theirs.group_mut(id) else { return };
+    group.name = ours.name.clone();
+    group.notes = ours.notes.clone();
+    group.tags = ours.tags.clone();
+    group.custom_data = ours.custom_data.clone();
+    group.is_expanded = ours.is_expanded;
+    group.default_autotype_sequence = ours.default_autotype_sequence.clone();
+    group.enable_autotype = ours.enable_autotype;
+    group.enable_searching = ours.enable_searching;
+    group.times.last_modification = ours.times.last_modification;
+    match (custom, ours.icon()) {
+        (Some((Some(pooled), _)), _) => {
+            let _ = group.set_icon_custom(pooled); // found in the pool
+        }
+        (Some((None, data)), _) => {
+            group.set_icon_custom_new(data);
+        }
+        (None, Some(Icon::BuiltIn(icon))) => group.set_icon_builtin(*icon),
+        (None, _) => group.set_icon_none(),
+    }
+}
+
+/// True when an entry in the group, or in one inside it, was changed after `at`.
+fn changed_in_group(db: &Database, group: GroupId, at: Option<NaiveDateTime>) -> bool {
+    db.iter_all_entries().any(|e| e.times.last_modification > at && ancestors(db, e.parent().id()).contains(&group))
 }
 
 /// What [keep_newer] took of an entry from `ours`.
@@ -1006,20 +1105,29 @@ pub enum Taking {
 }
 
 /// Keeps in `theirs` — a copy of the database this device takes, [Taking]
-/// how — what stays this device's: its entries ([keep_newer] or [merge]),
-/// then the database's own metadata ([keep_our_meta]). True when `theirs` is
-/// to be written again: it kept any, or it is on an `older_key`.
+/// how — what stays this device's: its groups ([keep_newer_groups], merged
+/// only) and entries ([keep_newer] or [merge]), then the database's own
+/// metadata ([keep_our_meta]). True when `theirs` is to be written again: it
+/// kept any, or it is on an `older_key`.
 pub fn keep_ours(theirs: &mut Database, ours: &Database, taking: Taking, older_key: bool) -> bool {
     // Entries first: they are trimmed to the history limits of the copy as it came.
-    let entries = match taking {
-        Taking::Adopted => keep_newer(theirs, ours),
-        Taking::Merged => merge(theirs, ours),
+    let kept = match taking {
+        Taking::Adopted => !keep_newer(theirs, ours).is_empty(),
+        Taking::Merged => {
+            // A deletion may be all this device adds: of an entry the other
+            // copy never had, or no longer has.
+            let (deleted, templates) = (theirs.deleted_objects.clone(), theirs.meta.entry_templates_group);
+            // Groups before entries, which go into them.
+            let groups = keep_newer_groups(theirs, ours);
+            let entries = merge(theirs, ours);
+            groups || !entries.is_empty() || theirs.deleted_objects != deleted || theirs.meta.entry_templates_group != templates
+        }
     };
     let meta = keep_our_meta(theirs, ours, taking, older_key);
     // Browser associations made on this device (#273): the copy is written
     // again when it lacked one, or the association would live in memory only.
     let custom_data = crate::browser::merge_custom_data(theirs, ours);
-    !entries.is_empty() || meta || custom_data || older_key
+    kept || meta || custom_data || older_key
 }
 
 /// The database's own metadata that stays this device's: each setting `ours`
@@ -1028,26 +1136,41 @@ pub fn keep_ours(theirs: &mut Database, ours: &Database, taking: Taking, older_k
 /// ([crate::encryption::keep_ours]), unless the copy was [Taking::Adopted] on
 /// the same key. True when it kept any setting or encryption.
 fn keep_our_meta(theirs: &mut Database, ours: &Database, taking: Taking, older_key: bool) -> bool {
-    let settings = keep_newer_settings(theirs, ours);
+    // First, as it goes by the times of the key and the settings.
+    let encryption = (taking == Taking::Merged || older_key) && crate::encryption::keep_ours(theirs, ours, older_key);
     if older_key {
         theirs.meta.master_key_changed = ours.meta.master_key_changed;
     }
-    // After the key time: a copy on an older key now has this device's.
-    let encryption = (taking == Taking::Merged || older_key) && crate::encryption::keep_ours(theirs, ours);
+    let settings = keep_newer_settings(theirs, ours);
+    if encryption {
+        theirs.meta.settings_changed = theirs.meta.settings_changed.max(ours.meta.settings_changed);
+    }
     settings || encryption
 }
 
 /// Keeps the database settings `ours` changed later than `theirs` did, each
-/// by its own time (the history limits by `SettingsChanged`), as KeePass
-/// merges them. Returns true when it kept any.
+/// by its own time (the history limits, the colour and the advice on changing
+/// the key by `SettingsChanged`), as KeePass merges them. Returns true when it
+/// kept any.
 fn keep_newer_settings(theirs: &mut Database, ours: &Database) -> bool {
-    let newer_limits =
-        ours.meta.settings_changed > theirs.meta.settings_changed && stored_limits(&ours.meta) != stored_limits(&theirs.meta);
-    if newer_limits {
-        (theirs.meta.history_max_items, theirs.meta.history_max_size) = stored_limits(&ours.meta);
-        theirs.meta.settings_changed = ours.meta.settings_changed;
+    let (mine, other) = (&ours.meta, &mut theirs.meta);
+    let together = |m: &Meta| (stored_limits(m), m.color.clone(), m.maintenance_history_days, m.master_key_change_rec, m.master_key_change_force);
+    let newer_settings = mine.settings_changed > other.settings_changed && together(mine) != together(other);
+    if newer_settings {
+        (other.history_max_items, other.history_max_size) = stored_limits(mine);
+        other.color = mine.color.clone();
+        other.maintenance_history_days = mine.maintenance_history_days;
+        other.master_key_change_rec = mine.master_key_change_rec;
+        other.master_key_change_force = mine.master_key_change_force;
+        other.settings_changed = mine.settings_changed;
     }
-    Setting::ALL.into_iter().fold(newer_limits, |kept, setting| {
+    // The bin turned on or off; which group it is stays theirs.
+    let newer_bin = mine.recyclebin_changed > other.recyclebin_changed && mine.recyclebin_enabled != other.recyclebin_enabled;
+    if newer_bin {
+        other.recyclebin_enabled = mine.recyclebin_enabled;
+        other.recyclebin_changed = mine.recyclebin_changed;
+    }
+    Setting::ALL.into_iter().fold(newer_settings || newer_bin, |kept, setting| {
         let (value, at) = setting.of(&ours.meta);
         let (their_value, their_at) = setting.in_meta(&mut theirs.meta);
         let newer = at > *their_at && value != their_value;
@@ -1502,7 +1625,9 @@ fn keep_deletions(theirs: &mut Database, ours: &Database) -> Vec<EntryId> {
             removed.extend(theirs.iter_all_entries().filter(|e| ancestors(theirs, e.parent().id()).contains(&group)).map(|e| e.id()));
             remove_group_for_good(theirs, group);
         }
-        theirs.deleted_objects.insert(uuid, at);
+        // Deleted on both sides, the later deletion counts.
+        let recorded = theirs.deleted_objects.entry(uuid).or_insert(at);
+        *recorded = at.max(*recorded);
     }
     removed
 }
@@ -2783,5 +2908,110 @@ mod tests {
         let same = read(&db.entry(id).unwrap(), vec![]);
         apply(&mut db, Some(id), &same, &HashSet::new()).unwrap();
         assert_eq!(db, before);
+    }
+
+    /// Two copies of a database with the group "Work" in it, and that group.
+    fn two_with_a_group() -> (Database, Database, GroupId) {
+        let mut db = Database::new();
+        let work = group_at(&mut db, &["Work".into()], &HashSet::new()).unwrap();
+        (db.clone(), db, work)
+    }
+
+    fn later(seconds: i64) -> Option<NaiveDateTime> {
+        Some(Times::now() + chrono::Duration::seconds(seconds))
+    }
+
+    #[test]
+    fn a_group_changed_or_moved_later_is_so_after_a_merge() {
+        let (mut theirs, mut ours, work) = two_with_a_group();
+        let home = group_at(&mut theirs, &["Home".into()], &HashSet::new()).unwrap();
+        ours.root_mut().add_group_with_id(home).unwrap().name = "Home".into();
+        let mut g = ours.group_mut(work).unwrap();
+        g.move_to(home).unwrap();
+        g.name = "Job".into();
+        g.notes = Some("mine".into());
+        g.set_icon_custom_new(vec![1, 2, 3]);
+        (g.times.last_modification, g.times.location_changed) = (later(5), later(5));
+        let before = ours.clone();
+        assert!(keep_ours(&mut theirs, &ours, Taking::Merged, false));
+        let g = theirs.group(work).unwrap();
+        assert_eq!((g.name.as_str(), g.notes.as_deref(), g.parent().unwrap().id()), ("Job", Some("mine"), home));
+        assert_eq!(g.custom_icon().unwrap().data, [1, 2, 3]);
+        // Nothing more either way, and an older name does not come back.
+        assert!(!keep_ours(&mut theirs, &before, Taking::Merged, false));
+        theirs.group_mut(work).unwrap().times.last_modification = later(9);
+        theirs.group_mut(work).unwrap().name = "Office".into();
+        assert!(!keep_ours(&mut theirs, &before, Taking::Merged, false));
+        assert_eq!(theirs.group(work).unwrap().name, "Office");
+    }
+
+    #[test]
+    fn an_entry_made_here_goes_into_its_group_under_the_name_it_has_there() {
+        let (mut theirs, mut ours, work) = two_with_a_group();
+        theirs.group_mut(work).unwrap().name = "Job".into();
+        theirs.group_mut(work).unwrap().times.last_modification = later(5);
+        let id = ours.group_mut(work).unwrap().add_entry().id();
+        assert!(keep_ours(&mut theirs, &ours, Taking::Merged, false));
+        assert_eq!(theirs.entry(id).unwrap().parent().id(), work);
+        assert_eq!(theirs.num_groups(), 2);
+    }
+
+    #[test]
+    fn a_group_made_here_is_kept_once_unless_deleted_there() {
+        let mut theirs = Database::new();
+        let mut ours = theirs.clone();
+        let mine = group_at(&mut ours, &["Work".into(), "Mail".into()], &HashSet::new()).unwrap();
+        // Made on both devices: one group, whose empty one inside is added to it.
+        let work = group_at(&mut theirs, &["Work".into()], &HashSet::new()).unwrap();
+        assert!(keep_ours(&mut theirs, &ours, Taking::Merged, false));
+        assert_eq!(theirs.group(mine).unwrap().parent().unwrap().id(), work);
+        assert_eq!(theirs.num_groups(), 3);
+        // Deleted there for good, it does not come back; changed here later, it does.
+        remove_group_for_good(&mut theirs, mine);
+        assert!(!keep_ours(&mut theirs, &ours, Taking::Merged, false));
+        assert!(theirs.group(mine).is_none());
+        ours.group_mut(mine).unwrap().times.last_modification = later(5);
+        assert!(keep_ours(&mut theirs, &ours, Taking::Merged, false));
+        assert!(theirs.group(mine).is_some());
+        assert!(!theirs.deleted_objects.contains_key(&mine.uuid()));
+    }
+
+    #[test]
+    fn a_group_deleted_here_goes_to_the_bin_unless_an_entry_in_it_changed_later() {
+        let (mut theirs, mut ours, work) = two_with_a_group();
+        let id = theirs.group_mut(work).unwrap().add_entry().id();
+        recycle_group(&mut ours, work).unwrap();
+        ours.group_mut(work).unwrap().times.location_changed = later(5);
+        let mut edited = theirs.clone();
+        assert!(keep_ours(&mut theirs, &ours, Taking::Merged, false));
+        assert!(in_bin(&theirs, id));
+        edited.entry_mut(id).unwrap().times.last_modification = later(9);
+        keep_ours(&mut edited, &ours, Taking::Merged, false);
+        assert!(!in_bin(&edited, id));
+    }
+
+    #[test]
+    fn a_deletion_alone_is_written_and_the_later_one_stays() {
+        let mut ours = Database::new();
+        let mut theirs = ours.clone();
+        let gone = EntryId::from(uuid::Uuid::from_u128(7)).uuid();
+        ours.deleted_objects.insert(gone, later(1));
+        assert!(keep_ours(&mut theirs, &ours, Taking::Merged, false));
+        let at = later(9);
+        theirs.deleted_objects.insert(gone, at);
+        assert!(!keep_ours(&mut theirs, &ours, Taking::Merged, false));
+        assert_eq!(theirs.deleted_objects[&gone], at);
+    }
+
+    #[test]
+    fn settings_changed_together_are_merged_by_their_time() {
+        let mut ours = Database::new();
+        let mut theirs = ours.clone();
+        ours.meta.color = "#112233".parse().ok();
+        assert!(!keep_ours(&mut theirs, &ours, Taking::Merged, false), "no time says it is newer");
+        ours.meta.settings_changed = later(1);
+        (ours.meta.recyclebin_enabled, ours.meta.recyclebin_changed) = (Some(false), later(1));
+        assert!(keep_ours(&mut theirs, &ours, Taking::Merged, false));
+        assert_eq!((&theirs.meta.color, theirs.meta.recyclebin_enabled), (&ours.meta.color, Some(false)));
     }
 }

@@ -555,7 +555,7 @@ impl Snapshot {
 /// keepass-rs also keeps in-memory bookkeeping the file does not store (the
 /// group each history version was made in, custom-icon back-references per
 /// history index), which an edit leaves different from a saved-and-read copy.
-fn same_content(a: &Database, b: &Database) -> bool {
+pub(crate) fn same_content(a: &Database, b: &Database) -> bool {
     a.config == b.config
         && a.meta == b.meta
         && a.deleted_objects == b.deleted_objects
