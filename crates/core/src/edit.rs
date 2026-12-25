@@ -1266,11 +1266,15 @@ pub fn recycle(db: &mut Database, id: EntryId) -> Result<(), String> {
 }
 
 /// Moves an entry the database has to the recycle bin, also when the bin is
-/// turned off: a merge carries over a deletion made where it was on.
+/// turned off: a merge carries over a deletion made where it was on. One in
+/// the bin already (deleted on both sides) stays where it is there and only
+/// takes the time: moved again, it would forget the group [restore] puts it in.
 fn move_to_bin(db: &mut Database, id: EntryId) {
-    let bin = bin_group(db);
+    let bin = (!in_bin(db, id)).then(|| bin_group(db));
     let mut entry = db.entry_mut(id).expect("the caller has found it");
-    entry.move_to(bin).expect("the bin is there or was just made");
+    if let Some(bin) = bin {
+        entry.move_to(bin).expect("the bin is there or was just made");
+    }
     entry.times.location_changed = Some(Times::now());
 }
 
@@ -2409,6 +2413,44 @@ mod tests {
         // Into the bin it had, still turned off.
         assert_eq!((theirs.meta.recyclebin_uuid, theirs.meta.recyclebin_enabled), (bin, Some(false)));
         assert!(keep_newer(&mut theirs, &ours).is_empty());
+    }
+
+    #[test]
+    fn an_entry_deleted_on_both_sides_still_restores_to_its_group() {
+        let mut theirs = Database::new();
+        let id = apply(&mut theirs, None, &with("x", |d| d.group = vec!["Work".into()]), &HashSet::new()).unwrap();
+        let work = theirs.entry(id).unwrap().parent().id();
+        recycle(&mut theirs, id).unwrap();
+        let times = &mut theirs.entry_mut(id).unwrap().times;
+        (times.last_modification, times.location_changed) = (at(10), at(20));
+        let mut ours = theirs.clone();
+        ours.entry_mut(id).unwrap().times.location_changed = at(30); // deleted here later
+
+        assert_eq!(keep_newer(&mut theirs, &ours), [id]);
+        // The later deletion's time: an edit made elsewhere before it does not undo it.
+        assert_eq!(theirs.entry(id).unwrap().times.location_changed, at(30));
+        // Taken once: the same copy again changes nothing.
+        assert!(keep_newer(&mut theirs, &ours).is_empty());
+        restore(&mut theirs, &[id]).unwrap();
+        assert_eq!(theirs.entry(id).unwrap().parent().id(), work);
+    }
+
+    #[test]
+    fn an_entry_deleted_here_stays_in_its_group_deleted_there() {
+        let mut theirs = Database::new();
+        let id = apply(&mut theirs, None, &with("x", |d| d.group = vec!["Work".into()]), &HashSet::new()).unwrap();
+        let work = theirs.entry(id).unwrap().parent().id();
+        let times = &mut theirs.entry_mut(id).unwrap().times;
+        (times.last_modification, times.location_changed) = (at(10), at(10));
+        let mut ours = theirs.clone();
+        recycle_group(&mut theirs, work).unwrap();
+        recycle(&mut ours, id).unwrap();
+        ours.entry_mut(id).unwrap().times.location_changed = at(30);
+
+        assert_eq!(keep_newer(&mut theirs, &ours), [id]);
+        assert_eq!(theirs.entry(id).unwrap().times.location_changed, at(30));
+        assert_eq!(theirs.entry(id).unwrap().parent().id(), work);
+        assert!(is_binned(&theirs, &theirs.entry(id).unwrap()));
     }
 
     fn files(db: &Database, id: EntryId) -> Vec<(String, Vec<u8>)> {
