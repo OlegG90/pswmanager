@@ -443,7 +443,8 @@ pub(crate) fn open(app: &AppHandle, password: Option<&str>) -> Result<(Listing, 
     let (store, session) = (app.state::<Store>(), app.state::<Session>());
     sync::ensure_working_copy(&store)?;
     let current = store.read(|s| s.current().cloned()).ok_or("Choose a database first")?;
-    let (database, key_file, synced) = (current.file.clone(), current.key_file.clone(), current.remote().is_some());
+    let synced = current.remote().is_some();
+    let (database, key_file) = (current.file, current.key_file);
     // Another device may have moved a synced database to a new key meanwhile (#203).
     let vault = Vault::open_current(&store, &database, vault::key(password, key_file.as_deref())?)?;
     let listing = vault.listing();
@@ -604,7 +605,8 @@ pub(crate) fn forget_if_unused(app: &AppHandle, cloud: Option<remote::Cloud>) {
     sync::reset(app);
 }
 
-/// The cloud a database in the list is synced with, if any.
+/// The cloud a database in the list has its file in, if any, also while its
+/// sync is off.
 pub(crate) fn cloud_of(store: &Store, file: &Path) -> Option<remote::Cloud> {
-    store.read(|s| s.databases.iter().find(|d| d.file == file).and_then(|d| d.remote()).and_then(|r| r.location.cloud()))
+    store.read(|s| s.databases.iter().find(|d| d.file == file).and_then(|d| d.remotes().iter().find_map(|r| r.location.cloud())))
 }

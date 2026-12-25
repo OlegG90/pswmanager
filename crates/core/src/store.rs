@@ -125,7 +125,7 @@ pub struct Backup {
 }
 
 impl Known {
-    pub fn new(file: PathBuf, key_file: Option<PathBuf>, remote: Option<Remote>) -> Self {
+    pub(crate) fn new(file: PathBuf, key_file: Option<PathBuf>, remote: Option<Remote>) -> Self {
         let mut known =
             Known { file, key_file, remotes: Vec::new(), sync_name: None, sync_off: false, name: None, description: None, backup: None };
         known.set_remote(remote);
@@ -153,8 +153,8 @@ impl Known {
         match &remote {
             None => self.sync_name = None,
             Some(remote) => {
-                let known = self.remotes.iter().any(|r| r.location == remote.location) || remote.location.service().is_none();
-                if self.sync_name.is_none() || !known {
+                let keeps_name = self.remotes.iter().any(|r| r.location == remote.location) || remote.location.service().is_none();
+                if self.sync_name.is_none() || !keeps_name {
                     self.sync_name = Some(remote.location.file_name());
                 }
                 self.sync_off = false;
@@ -265,15 +265,13 @@ impl State {
     /// Keeps the services those the databases sync with, as long as a database
     /// is what connects one and leaves it.
     fn keep_services(&mut self) {
-        let mut used: Vec<Service> = Vec::new();
-        for service in self.databases.iter().flat_map(|d| &d.remotes).filter_map(|r| r.location.service()) {
-            if !used.contains(&service) {
-                used.push(service);
+        let used: Vec<Service> = self.databases.iter().flat_map(|d| &d.remotes).filter_map(|r| r.location.service()).collect();
+        self.services.retain(|s| used.contains(s));
+        for service in used {
+            if !self.services.contains(&service) {
+                self.services.push(service);
             }
         }
-        self.services.retain(|s| used.contains(s));
-        used.retain(|s| !self.services.contains(s));
-        self.services.append(&mut used);
     }
 
     /// An older state file kept one database: it becomes a list of one. One
