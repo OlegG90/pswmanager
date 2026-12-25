@@ -1270,12 +1270,11 @@ pub fn recycle(db: &mut Database, id: EntryId) -> Result<(), String> {
 /// the bin already (deleted on both sides) stays where it is there and only
 /// takes the time: moved again, it would forget the group [restore] puts it in.
 fn move_to_bin(db: &mut Database, id: EntryId) {
-    let bin = (!in_bin(db, id)).then(|| bin_group(db));
-    let mut entry = db.entry_mut(id).expect("the caller has found it");
-    if let Some(bin) = bin {
-        entry.move_to(bin).expect("the bin is there or was just made");
+    if !in_bin(db, id) {
+        let bin = bin_group(db);
+        db.entry_mut(id).expect("the caller has found it").move_to(bin).expect("the bin is there or was just made");
     }
-    entry.times.location_changed = Some(Times::now());
+    db.entry_mut(id).expect("the caller has found it").times.location_changed = Some(Times::now());
 }
 
 /// The recycle bin, made when the database has none; one turned off stays off.
