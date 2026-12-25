@@ -1878,6 +1878,29 @@ button.icon.state svg {
   margin-top: -8px;
 }
 
+/* The passkey: its name and the button that opens its fields. */
+.passkey-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.passkey-name span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.passkey-warning {
+  margin: 8px 0;
+  color: var(--color-danger);
+  font-size: 12px;
+}
+
+.passkey .fields:focus {
+  outline: none;
+}
+
 .editor .hint {
   margin-left: 8px;
   font-size: 12px;

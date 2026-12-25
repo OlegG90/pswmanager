@@ -2,7 +2,7 @@ import { DEFAULT_ICON, glyphIcon } from './glyphs'
 import { siteIconCache } from './site-icons'
 import { listen } from '@tauri-apps/api/event'
 import { getVersion } from '@tauri-apps/api/app'
-import { api, OTP, PASSWORD, URL_FIELD, USERNAME, type Attachment, type BrowserAssociate, type BrowserPasskeyGet, type BrowserPasskeyRegister, type BrowserUpdate, type DatabaseInfo, type EntryData, type Version, type DiskChange, type Entry, type EntryDetail, type KeyNeeded, type Listing, type ListSort, type Saved, type Status, type SyncStatus } from './api'
+import { api, isPasskeyField, OTP, PASSWORD, URL_FIELD, USERNAME, type Attachment, type BrowserAssociate, type BrowserPasskeyGet, type BrowserPasskeyRegister, type BrowserUpdate, type DatabaseInfo, type EntryData, type Version, type DiskChange, type Entry, type EntryDetail, type KeyNeeded, type Listing, type ListSort, type Saved, type Status, type SyncStatus } from './api'
 import { button, el } from './dom'
 import { changedElsewhere, closeEditor, editorKey, isEditing, leaveEditor, openEditor } from './editor'
 import { closeMenus, contextMenu, menuButton, type MenuItem } from './menu'
@@ -10,7 +10,7 @@ import { foldingSections, sidebarIcon, type SidebarIcon } from './sidebar-sectio
 import { GROUP_ICONS, icon, iconAction, shownIcon, type SharedIcon } from './icons'
 import { sidebarResizer } from './sidebar-resize'
 import { ask, askText, choose, isAsking } from './modal'
-import { formatDate, formatDateTime, formatSize, labelOf, splitCode, titleOf } from './entry-text'
+import { formatChanged, formatDate, formatDateTime, formatSize, labelOf, PASSKEY_UNNAMED, passkeyAsOne, passkeyShown, splitCode, titleOf } from './entry-text'
 import { actionFor, type Action } from './keys'
 import { ALL, editable, expiry, FAVORITE, GROUPS, inTrash, isTemplate, sameFilter, search, tagsOf, TEMPLATES, TRASH, UNTAGGED, type Filter } from './search'
 import { renderSettings, settingsTab, showSettingsTab, SETTINGS_TABS, type SettingsTab } from './settings'
@@ -552,7 +552,14 @@ function renderDetail() {
   if (version) {
     if (entry.fields.some((f) => f.name === OTP)) values.push(secretRow('TOTP', OTP))
   } else if (hasTotp(entry)) values.push(totpRow(entry.id))
-  for (const field of entry.fields.filter((f) => f.name !== OTP)) {
+  // A passkey is one row, whichever attributes it is kept in.
+  if (entry.fields.some((f) => isPasskeyField(f.name))) {
+    const passkey = passkeyShown(entry.fields)
+    values.push(passkey
+      ? row('Passkey', passkey.value!, () => copy(passkey.name, 'Passkey name'))
+      : el('div', { className: 'row' }, el('span', { className: 'label' }, 'Passkey'), el('span', { className: 'value' }, PASSKEY_UNNAMED)))
+  }
+  for (const field of entry.fields.filter((f) => f.name !== OTP && !isPasskeyField(f.name))) {
     if (field.protected) {
       values.push(secretRow(labelOf(field.name), field.name))
     } else if (field.value) {
@@ -571,7 +578,7 @@ function renderDetail() {
   }
   if (version) {
     if (version.at.differs.length) {
-      rows.push(el('h3', {}, 'The entry now'), el('div', { className: 'card' }, ...version.at.differs.map((d) =>
+      rows.push(el('h3', {}, 'The entry now'), el('div', { className: 'card' }, ...passkeyAsOne(version.at.differs).map((d) =>
         el('div', { className: 'row now' },
           el('span', { className: 'label' }, labelOf(d.name)),
           el('span', { className: 'value' }, d.protected ? 'differs (not shown)' : d.current ?? 'not in the entry now')))))
@@ -612,7 +619,7 @@ function renderHistory(entry: EntryDetail, versions: Version[]) {
   const items = versions.map((v, i) => {
     const item = el('button', { type: 'button', className: 'version', title: 'Show this version' },
       el('span', { className: 'when' }, v.modified ? formatDateTime(v.modified) : '(no date)'),
-      el('span', { className: 'what' }, v.changed.length ? `then changed: ${v.changed.join(', ')}` : 'nothing shown changed after it'))
+      el('span', { className: 'what' }, v.changed.length ? `then changed: ${formatChanged(v.changed)}` : 'nothing shown changed after it'))
     item.addEventListener('click', () => openVersion(i))
     return el('li', {}, item)
   })
@@ -1003,7 +1010,7 @@ function showApplied(message: string, focusSearch = true) {
 
 function afterSave(saved: Saved, done = 'Saved') {
   if (!records.saved(saved.id, saved.listing, searchInput.value)) searchInput.value = ''
-  const replaced = saved.conflicts.join(', ')
+  const replaced = formatChanged(saved.conflicts)
   showApplied(replaced ? `Saved. Replaced a change made on another device (${replaced}); it is in the entry's history` : done)
 }
 

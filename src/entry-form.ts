@@ -1,6 +1,6 @@
-import type { Attachment, EntryData, GeneratorOptions, Strength } from './api'
+import { isPasskeyField, type Attachment, type EntryData, type GeneratorOptions, type Strength } from './api'
 import { el } from './dom'
-import { chip, collectEntry, fieldRow, filesEditor, generatorPanel, input, strengthMeter, type FileUi } from './editor-parts'
+import { chip, collectEntry, fieldRow, filesEditor, generatorPanel, input, passkeyEditor, strengthMeter, type FileUi } from './editor-parts'
 import { dateOf } from './entry-text'
 import { FAVORITE } from './search'
 import { tagInput } from './tag-input'
@@ -50,7 +50,9 @@ export function entryForm(data: EntryData, host: EntryFormHost) {
   // A date input holds a day: an expiry time on that day stays as it was.
   const expires = el('input', withClass({ type: 'date', value: data.expires ? dateOf(data.expires) : '', ...extra.expires }))
   const notes = el('textarea', withClass({ value: data.notes, rows: 4, spellcheck: false }))
-  const fieldList = el('div', { className: 'fields' }, ...data.fields.map((f) => fieldRow(f)))
+  const fieldList = el('div', { className: 'fields' }, ...data.fields.filter((f) => !isPasskeyField(f.name)).map((f) => fieldRow(f)))
+  const passkeyFields = data.fields.filter((f) => isPasskeyField(f.name))
+  const passkey = passkeyFields.length ? passkeyEditor(passkeyFields) : null
   const files = filesEditor(host.attachments, host.files, host.showError)
 
   const strength = strengthMeter(password, host.passwordStrength)
@@ -59,9 +61,11 @@ export function entryForm(data: EntryData, host: EntryFormHost) {
     strength.refresh()
   }, host.showError)
 
-  const inputs = { title, username, password, url, otp, notes, tags, starred: () => starred, fieldList, expires }
+  const inputs = { title, username, password, url, otp, notes, tags, starred: () => starred, fieldList, passkey: () => passkey?.value() ?? [], expires }
   return {
     title, username, password, url, otp, tags, star, expires, notes, fieldList, files, strength, generator,
+    /** The passkey's section; null without a passkey. */
+    passkey: passkey?.element ?? null,
     /** The entry as the inputs have it now (see [collectEntry]). */
     collect: (): EntryData => collectEntry(data, inputs),
   }

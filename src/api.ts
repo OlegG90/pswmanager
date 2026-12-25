@@ -514,6 +514,10 @@ export const URL_FIELD = 'URL'
 export const OTP = 'otp'
 /** The attributes other KeePass clients keep a TOTP in (KeeTrayTOTP's pair, KeePass 2's `TimeOtp-*`): they go with `otp`. */
 export const isTotpLayoutField = (name: string) => name === 'TOTP Seed' || name === 'TOTP Settings' || name.startsWith('TimeOtp-')
+/** The attributes KeePassXC keeps a passkey in, one passkey an entry; shown and edited as one thing. */
+export const isPasskeyField = (name: string) => name.startsWith('KPEX_PASSKEY_')
+export const PASSKEY_USERNAME = 'KPEX_PASSKEY_USERNAME'
+export const PASSKEY_SITE = 'KPEX_PASSKEY_RELYING_PARTY'
 
 export const api = {
   status: () => invoke<Status>('status'),

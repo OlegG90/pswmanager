@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { EMPTY_ENTRY, fieldNameSuggestions, newEntryData } from './editor-parts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { collectEntry, EMPTY_ENTRY, fieldNameSuggestions, newEntryData, passkeyEditor, type EditorInputs } from './editor-parts'
 
 describe('newEntryData', () => {
   const template = {
@@ -42,6 +42,26 @@ describe('newEntryData', () => {
   it('gives only a blank entry the default user name', () => {
     expect(newEntryData(['Work'], { defaultUsername: 'me' })).toEqual({ ...EMPTY_ENTRY, username: 'me', group: ['Work'] })
     expect(newEntryData([], { template: true, defaultUsername: 'me' }).username).toBe('')
+  })
+})
+
+describe('passkeyEditor', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('gives a passkey that was not opened back as it was', () => {
+    // No DOM here: elements that only hold what they are given.
+    vi.stubGlobal('document', { createElement: () => ({ append: () => {} }) })
+    const fields = [
+      { name: 'KPEX_PASSKEY_PRIVATE_KEY_PEM', value: '-----BEGIN-----\r\nAAAA\r\n', protected: true },
+      { name: 'KPEX_PASSKEY_USERNAME', value: ' alice ', protected: false },
+    ]
+    const data = { ...EMPTY_ENTRY, title: 'Shop', fields }
+    const held = (value: string) => ({ value })
+    const inputs = {
+      title: held('Shop 2'), username: held(''), password: held(''), url: held(''), otp: held(''), notes: held(''), expires: held(''),
+      tags: { value: () => [] }, starred: () => false, fieldList: { querySelectorAll: () => [] }, passkey: passkeyEditor(fields).value,
+    } as unknown as EditorInputs
+    expect(collectEntry(data, inputs)).toEqual({ ...data, title: 'Shop 2' })
   })
 })
 

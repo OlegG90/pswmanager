@@ -641,6 +641,12 @@ PswManager speaks KeePassXC's protocol, so no extension of its own is needed.
 - On Windows, an additional field's name offers, as it is typed (#347), **Email**, **PIN** and **Code** while no other
   field of the entry has that name (in any case), and the entry's next further URL, `KP2A_URL_n` numbered
   after the highest it has (`KP2A_URL_1` when it has none). Any other name can still be typed.
+- **A passkey is one thing**, though KeePassXC keeps it in several attributes (`KPEX_PASSKEY_*`). The entry view
+  (an older version too) shows one row, *Passkey*, with its user name (`KPEX_PASSKEY_USERNAME`), its site
+  when it has none; the other attributes, the private key among them, are not shown. The history, what differs in
+  an older version and what another device also changed name it once, as *Passkey*. The editor has a *Passkey* section
+  with that name and **Edit passkey**: only after it are the attributes shown, as additional fields, to change or
+  remove, with a warning that this can break signing in. Without it they are saved as they were.
 - Tags are chips: each has a remove button; new ones are typed (Enter or a comma adds one) with the
   database's other tags offered.
 - **Attachments** are part of editing, as in SafeInCloud and Keepass2Android: in the editor's *Files* a

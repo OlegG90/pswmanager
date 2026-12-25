@@ -1,6 +1,6 @@
 /** How tags, dates and sizes are written in one line of text. */
 
-import { OTP, PASSWORD, URL_FIELD, USERNAME } from './api'
+import { isPasskeyField, OTP, PASSKEY_SITE, PASSKEY_USERNAME, PASSWORD, URL_FIELD, USERNAME, type Difference, type Field } from './api'
 
 export const formatTags = (tags: string[]) => tags.join(', ')
 
@@ -72,6 +72,28 @@ export function beforeExtension(name: string): number {
  *  the others (a protected one, or a version's difference) gets its label. */
 const LABELS: Record<string, string> = { Title: 'Title', [USERNAME]: 'User name', [PASSWORD]: 'Password', [URL_FIELD]: 'URL', Notes: 'Notes', [OTP]: 'TOTP' }
 export const labelOf = (field: string) => LABELS[field] ?? field
+
+/** What a passkey is shown by: its user name, else its site; null when the
+ *  entry has neither in the clear. Its other attributes are never shown. */
+export function passkeyShown<T extends Pick<Field, 'name' | 'value' | 'protected'>>(fields: T[]): T | null {
+  const clear = (name: string) => fields.find((f) => f.name === name && f.value && !f.protected)
+  return clear(PASSKEY_USERNAME) ?? clear(PASSKEY_SITE) ?? null
+}
+
+/** What stands for a passkey that `passkeyShown` finds nothing for. */
+export const PASSKEY_UNNAMED = 'Kept in this entry'
+
+/** Changed fields in one line, a passkey's attributes named once: `Password, Passkey`. */
+export const formatChanged = (names: string[]) => [...new Set(names.map((n) => (isPasskeyField(n) ? 'Passkey' : n)))].join(', ')
+
+/** A version's differences, a passkey's attributes as one: it differs (which
+ *  of them does is not said), or the entry has none of them now. */
+export function passkeyAsOne(differs: Difference[]): Difference[] {
+  const passkey = differs.filter((d) => isPasskeyField(d.name))
+  if (!passkey.length) return differs
+  const there = passkey.some((d) => d.protected || d.current !== null)
+  return [...differs.filter((d) => !isPasskeyField(d.name)), { name: 'Passkey', current: null, protected: there }]
+}
 
 export const titleOf = (entry: { title: string }) => entry.title || '(no title)'
 

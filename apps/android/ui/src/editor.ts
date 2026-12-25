@@ -1,7 +1,7 @@
 import { button, el, enterPresses } from '../../../../src/dom'
 import { fieldRow, input, newEntryData, showHide } from '../../../../src/editor-parts'
 import { changeTracker, entryForm, formError } from '../../../../src/entry-form'
-import { beforeExtension, titleOf } from '../../../../src/entry-text'
+import { beforeExtension, formatChanged, titleOf } from '../../../../src/entry-text'
 import { iconAction } from '../../../../src/icons'
 import { sameFilter, search, tagCounts, TEMPLATES } from '../../../../src/search'
 import { api, type EntryData, type EntryDetail, type Listing } from './api'
@@ -84,7 +84,7 @@ export async function editorScreen(id: string | null, listing: Listing, back: ()
     generatePassword: api.generatePassword,
     showError,
   })
-  const { title, username, password, url, otp, tags, star, expires, notes, fieldList, files, strength, generator, collect } = fields
+  const { title, username, password, url, otp, tags, star, expires, notes, fieldList, passkey, files, strength, generator, collect } = fields
   // A TOTP secret from a QR code: with the camera (#280), or in a picture,
   // a screenshot of the site's code (#279).
   const scan = (camera: boolean) => {
@@ -108,7 +108,7 @@ export async function editorScreen(id: string | null, listing: Listing, back: ()
       const saved = await api.saveEntry(id, id ? data : null, collect(), template, files.changes())
       app.showSaved(saved.id, saved.listing.entries, template)
       await entryScreen(saved.id, saved.listing)
-      if (saved.conflicts.length) snack(`Also changed on another device: ${saved.conflicts.join(', ')}. That version is in the history.`)
+      if (saved.conflicts.length) snack(`Also changed on another device: ${formatChanged(saved.conflicts)}. That version is in the history.`)
     } catch (e) {
       showError(String(e))
     } finally {
@@ -149,6 +149,7 @@ export async function editorScreen(id: string | null, listing: Listing, back: ()
       el('h2', {}, 'Additional fields'),
       fieldList,
       button('+ Add field', 'Add a field', () => fieldList.append(fieldRow()), 'link'),
+      ...(passkey ? [el('h2', {}, 'Passkey'), passkey] : []),
       ...(template ? [] : [el('h2', {}, 'Files'), files.element]),
       ...(id ? [el('p', { className: 'muted' }, 'Saving keeps the previous version in the history.')] : [])),
   ], onBack)
