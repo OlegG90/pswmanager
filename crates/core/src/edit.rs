@@ -496,12 +496,11 @@ pub fn check_icon_image(bytes: &[u8]) -> Result<(), String> {
 
 /// Makes `changes` to the entry's files; true when anything changed. `before`
 /// is the version they replace, none when it is in the history already
-/// (trimming that is left to the caller). Removals go first, then renames
+/// (trimming the history is left to the caller). Removals go first, then renames
 /// (all at once, so a chain like c→d, a→c or a swap works), then new files,
 /// so a name one frees can be taken by another.
 /// keepass-rs cannot rename a file: a renamed file is let go of (history
-/// keeps it) and its content attached under the new name. A new file never
-/// replaces one: it gets a free name.
+/// keeps it) and its content attached under the new name.
 fn change_files(db: &mut Database, id: EntryId, changes: &[FileEdit], before: Option<Entry>) -> Result<bool, String> {
     let entry = db.entry(id).ok_or(NOT_FOUND)?;
     for change in changes {
@@ -541,7 +540,10 @@ fn change_files(db: &mut Database, id: EntryId, changes: &[FileEdit], before: Op
     if freed.is_empty() && !changes.iter().any(|c| matches!(c, FileChange::Add { .. })) {
         return Ok(false);
     }
-    drop_attachments(db, id, &freed, before);
+    if let Some(before) = before {
+        file_in_history(db, id, before);
+    }
+    drop_attachments(db, id, &freed);
     for (_, to, value) in renamed {
         db.entry_mut(id).expect("checked above").add_attachment(to, value);
     }
@@ -577,14 +579,10 @@ fn free_name(entry: &EntryRef<'_>, name: &str) -> String {
     (2..).map(|n| format!("{stem} ({n}){extension}")).find(|n| entry.attachment_by_name(n).is_none()).expect("a free name")
 }
 
-/// Takes files off the entry's current version, after `before`, the version
-/// that has them, went into the history (none when it is there already).
-/// In this order only: keepass-rs drops a file from the database as soon as
-/// no version of the entry refers to it.
-fn drop_attachments(db: &mut Database, id: EntryId, names: &[String], before: Option<Entry>) {
-    if let Some(before) = before {
-        file_in_history(db, id, before);
-    }
+/// Takes files off the entry's current version. The version that has them
+/// must be in the history by then: keepass-rs drops a file from the database
+/// as soon as no version of the entry refers to it.
+fn drop_attachments(db: &mut Database, id: EntryId, names: &[String]) {
     let mut entry = db.entry_mut(id).expect("checked by the caller");
     for name in names {
         entry.remove_attachment_by_name(name);
@@ -614,7 +612,10 @@ fn take_attachments(theirs: &mut Database, ours: &EntryRef<'_>, before: Option<E
     if extra.is_empty() && missing.is_empty() {
         return false;
     }
-    drop_attachments(theirs, id, &extra, before);
+    if let Some(before) = before {
+        file_in_history(theirs, id, before);
+    }
+    drop_attachments(theirs, id, &extra);
     // Every name is free now: a file by that name with other content was extra.
     for (name, data) in missing {
         theirs.entry_mut(id).expect("checked above").add_attachment(name, data);
