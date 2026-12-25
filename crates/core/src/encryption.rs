@@ -2,7 +2,9 @@
 //! and the key derivation (KDF) with its parameters, kept in the file's
 //! header.
 
+use chrono::NaiveDateTime;
 use keepass::config::{DatabaseConfig, KdfConfig, OuterCipherConfig};
+use keepass::db::{CustomDataItem, CustomDataValue};
 use keepass::{Database, DatabaseKey};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -108,16 +110,54 @@ pub fn unlock_time(wanted: &Encryption) -> Result<Duration, String> {
 }
 
 /// Keeps this device's encryption in a database from another device
-/// (`theirs`) that a merge writes: the encryption goes with the key, so it
-/// stays this device's unless the other device changed its key later
-/// (`MasterKeyChanged`). True when it changed anything.
-pub fn keep_ours(theirs: &mut Database, ours: &Database) -> bool {
-    if theirs.meta.master_key_changed > ours.meta.master_key_changed || of(&theirs.config) == of(&ours.config) {
+/// (`theirs`, on an `older_key` or not) that a merge writes: the encryption
+/// goes with the key, so it stays this device's unless the other device
+/// changed its key later (`MasterKeyChanged`), or, with keys of one time, the
+/// encryption itself ([CHANGED]). True when it changed anything.
+pub fn keep_ours(theirs: &mut Database, ours: &Database, older_key: bool) -> bool {
+    let newer_there = !older_key && changed_at(theirs) > changed_at(ours);
+    if newer_there || of(&theirs.config) == of(&ours.config) {
         return false;
     }
     theirs.config.outer_cipher_config = ours.config.outer_cipher_config.clone();
     theirs.config.kdf_config = ours.config.kdf_config.clone();
+    match ours.meta.custom_data.get(CHANGED) {
+        Some(at) => theirs.meta.custom_data.insert(CHANGED.into(), at.clone()),
+        None => theirs.meta.custom_data.remove(CHANGED),
+    };
     true
+}
+
+/// The database's custom data in which this app keeps when the encryption was
+/// changed (Unix seconds): KeePass keeps no time for it. In the value, as
+/// KDBX 4.0 files, which KeePassXC writes, have no time for the item.
+pub const CHANGED: &str = "PSWM_ENCRYPTION_CHANGED";
+
+/// [apply] to the database, with when it changed.
+pub fn change(db: &mut Database, wanted: &Encryption) -> Result<(), String> {
+    let before = of(&db.config);
+    apply(&mut db.config, wanted)?;
+    if of(&db.config) != before {
+        let now = keepass::db::Times::now();
+        let value = Some(CustomDataValue::String(now.and_utc().timestamp().to_string()));
+        db.meta.custom_data.insert(CHANGED.into(), CustomDataItem { value, last_modification_time: Some(now) });
+    }
+    Ok(())
+}
+
+/// When the database's encryption changed, as far as the file says: with its
+/// key, or later by itself.
+fn changed_at(db: &Database) -> (Option<NaiveDateTime>, Option<i64>) {
+    let at = db.meta.custom_data.get(CHANGED).and_then(|item| match &item.value {
+        Some(CustomDataValue::String(at)) => at.parse().ok(),
+        _ => None,
+    });
+    (db.meta.master_key_changed, at)
+}
+
+/// True when the two are encrypted differently and no time says which is newer.
+pub fn undecided(a: &Database, b: &Database) -> bool {
+    changed_at(a) == changed_at(b) && of(&a.config) != of(&b.config)
 }
 
 /// A database file's header asks for a key derivation beyond the ceilings
@@ -305,15 +345,27 @@ pub mod tests {
         let (mut theirs, mut ours) = (Database::new(), Database::new());
         apply(&mut ours.config, &argon2id(16)).unwrap();
         let other = theirs.clone();
-        assert!(keep_ours(&mut theirs, &ours));
+        assert!(undecided(&theirs, &ours));
+        assert!(keep_ours(&mut theirs, &ours, false));
         assert_eq!(of(&theirs.config), argon2id(16));
-        assert!(!keep_ours(&mut theirs, &ours));
+        assert!(!keep_ours(&mut theirs, &ours, false));
 
         // The other device changed its key later: its encryption goes with it.
-        let mut theirs = other;
+        let mut theirs = other.clone();
         theirs.meta.master_key_changed = Some(keepass::db::Times::now());
-        assert!(!keep_ours(&mut theirs, &ours));
+        assert!(!keep_ours(&mut theirs, &ours, false));
         assert_ne!(of(&theirs.config), argon2id(16));
+        // A copy on a key this device replaced, whatever time it says, does not.
+        assert!(keep_ours(&mut theirs, &ours, true));
+
+        // The encryption alone changed there later, on the same key.
+        let mut theirs = other;
+        change(&mut theirs, &argon2id(32)).unwrap();
+        assert!(!keep_ours(&mut theirs, &ours, false));
+        assert!(!undecided(&theirs, &ours));
+        assert!(keep_ours(&mut ours, &theirs, false));
+        assert!(!keep_ours(&mut ours, &theirs, false), "with its time");
+        assert_eq!(changed_at(&ours), changed_at(&theirs));
     }
 
     /// `file`, a KDBX 4 file keepass-rs wrote with Argon2, made to ask for
