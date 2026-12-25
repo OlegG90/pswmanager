@@ -74,6 +74,28 @@ pub enum Location {
     WebDav { name: String },
 }
 
+/// A place that holds databases for the app, several of them if need be, each
+/// a file under its own name.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Service {
+    /// A folder: a LAN share, a NAS, another drive. Each is a service of its own.
+    Folder { path: PathBuf },
+    /// A cloud account, or the WebDAV folder the app is connected to.
+    Cloud { cloud: Cloud },
+}
+
+impl PartialEq for Service {
+    /// A folder is the same in any letter case, as Windows sees it.
+    fn eq(&self, other: &Service) -> bool {
+        match (self, other) {
+            (Service::Folder { path }, Service::Folder { path: other }) => crate::dbfile::same_file(path, other),
+            (Service::Cloud { cloud }, Service::Cloud { cloud: other }) => cloud == other,
+            _ => false,
+        }
+    }
+}
+
 /// A store one signs in to: a cloud in the browser, a WebDAV server with its
 /// address and a password.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -156,6 +178,18 @@ impl Location {
             Location::GoogleDrive { .. } => Some(Cloud::Google),
             Location::OneDrive { .. } => Some(Cloud::OneDrive),
             Location::WebDav { .. } => Some(Cloud::WebDav),
+        }
+    }
+
+    /// The service this file is in; `None` for a file that is one database's
+    /// own, not a place for others: a document, and on Android, which has no
+    /// LAN folders, a file reached by its path.
+    pub fn service(&self) -> Option<Service> {
+        match self {
+            Location::Document { .. } => None,
+            Location::Folder { .. } if cfg!(target_os = "android") => None,
+            Location::Folder { path } => Some(Service::Folder { path: path.parent().unwrap_or(Path::new("")).to_path_buf() }),
+            _ => self.cloud().map(|cloud| Service::Cloud { cloud }),
         }
     }
 

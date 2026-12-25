@@ -106,7 +106,7 @@ pub fn stop_syncing(store: &Store) -> Result<(), String> {
                 synced: copy.written.clone(),
             });
             if let Some(known) = s.current_mut() {
-                known.remote = remote;
+                known.set_remote(remote);
             }
             if let Some(copy) = s.settings.remove(KEY) {
                 s.settings.insert(STOPPED.into(), copy);

@@ -84,7 +84,7 @@ fn put(app: &AppHandle, working: &Path, file_name: &str, place: &Place) -> Resul
     let store = app.state::<Store>();
     // Should this fail, the file just made in the store or folder stays there
     // (rare); making it again then asks for another name.
-    store.update(|s| s.select(working.to_path_buf()).remote = Some(remote)).map_err(|e| format!("Cannot save the new database: {e}"))?;
+    store.update(|s| s.select(working.to_path_buf()).set_remote(Some(remote))).map_err(|e| format!("Cannot save the new database: {e}"))?;
     Ok(match place {
         Place::Cloud { folder, .. } => crate::visible::place(app, &folder.uri, &folder.name, file_name).err(),
         Place::Folder { .. } => None,

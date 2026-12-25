@@ -99,7 +99,7 @@ pub fn sync(remote: &dyn Remote, store: &Store, session: &Session) -> Result<Out
 pub(crate) fn synced(store: &Store) -> Option<(PathBuf, store::Remote)> {
     store.read(|s| {
         let current = s.current()?;
-        Some((current.file.clone(), current.remote.clone()?))
+        Some((current.file.clone(), current.remote().cloned()?))
     })
 }
 
@@ -109,7 +109,7 @@ pub(crate) fn update(store: &Store, working: &Path, change: impl FnOnce(&mut sto
     store
         .update(|s| {
             let known = s.databases.iter_mut().find(|d| d.file == working);
-            if let Some(remote) = known.and_then(|d| d.remote.as_mut()) {
+            if let Some(remote) = known.and_then(|d| d.remote_mut()) {
                 change(remote);
             }
         })
@@ -139,7 +139,7 @@ pub fn has_pending(store: &Store) -> bool {
 /// True when a database's file has changes its remote file lacks (a missing
 /// file has none).
 pub fn is_pending(known: &store::Known) -> bool {
-    known.remote.as_ref().is_some_and(|r| working_hash(&known.file).is_ok_and(|hash| r.synced != Some(hash)))
+    known.remote().is_some_and(|r| working_hash(&known.file).is_ok_and(|hash| r.synced != Some(hash)))
 }
 
 /// Adds the remote file at `location` to the list as the current database:
@@ -162,7 +162,7 @@ pub fn start(store: &Store, location: crate::remote::Location, local: PathBuf) -
     crate::file_sync::forget(store, &local, &remote.location);
     store
         .update(|s| {
-            s.select(local).remote = Some(remote);
+            s.select(local).set_remote(Some(remote));
         })
         .map_err(|e| format!("Cannot save the choice: {e}"))
 }
@@ -179,7 +179,7 @@ pub fn attach(store: &Store, file: &Path, location: crate::remote::Location, rev
     store
         .update(|s| {
             if let Some(known) = s.databases.iter_mut().find(|d| d.file == file) {
-                known.remote = Some(remote);
+                known.set_remote(Some(remote));
             }
         })
         .map_err(|e| format!("Cannot save the sync state: {e}"))
@@ -241,7 +241,7 @@ pub fn link(
     store
         .update(|s| {
             if let Some(known) = s.databases.iter_mut().find(|d| d.file == file) {
-                known.remote = Some(store::Remote { location, revision, synced });
+                known.set_remote(Some(store::Remote { location, revision, synced }));
             }
         })
         .map_err(|e| format!("Cannot save the sync state: {e}"))?;
@@ -354,7 +354,7 @@ pub fn ensure_working_copy(store: &Store) -> Result<(), String> {
     store
         .update(|s| {
             if let Some(known) = s.databases.iter_mut().find(|d| d.file == working) {
-                known.remote = Some(remote);
+                known.set_remote(Some(remote));
             }
         })
         .map_err(|e| format!("Cannot save the sync state: {e}"))
@@ -919,8 +919,8 @@ mod tests {
         let bytes = fs::read(&synced_file).unwrap();
         update(&s.store, &synced_file, |r| r.synced = Some(hash_hex(&bytes))).unwrap();
         let state = s.store.read(State::clone);
-        assert!(state.databases.iter().find(|d| d.file == other).unwrap().remote.is_none());
-        assert_ne!(state.databases.iter().find(|d| d.file == synced_file).unwrap().remote.as_ref().unwrap().synced, before.synced);
+        assert!(state.databases.iter().find(|d| d.file == other).unwrap().remote().is_none());
+        assert_ne!(state.databases.iter().find(|d| d.file == synced_file).unwrap().remote().unwrap().synced, before.synced);
     }
 
     /// A second local database with the fixture's content, not synced, current.
@@ -1043,7 +1043,7 @@ mod tests {
         // still the folder's), and Dropbox is off.
         let dropbox = Location::Dropbox { path: "/base.kdbx".into() };
         let keep = |off: serde_json::Value| s.store.update(|state| { state.settings.insert("disabledModules".into(), off); }).unwrap();
-        s.store.update(|state| state.databases.iter_mut().for_each(|d| if let Some(r) = d.remote.as_mut() { r.location = dropbox.clone() })).unwrap();
+        s.store.update(|state| state.databases.iter_mut().for_each(|d| if let Some(r) = d.remote_mut() { r.location = dropbox.clone() })).unwrap();
         keep(serde_json::json!(["stores:dropbox"]));
         // The change waits here: the sync pauses, local-only, without failing,
         // and the status says so rather than "Synced".
@@ -1115,7 +1115,7 @@ mod tests {
         /// Runs `with` with the state on the file `at`.
         fn on<T>(&mut self, at: usize, with: impl FnOnce(&Setup) -> T) -> T {
             let store = &self.device.store;
-            store.update(|st| st.current_mut().unwrap().remote = Some(self.remotes[at].clone())).unwrap();
+            store.update(|st| st.current_mut().unwrap().set_remote(Some(self.remotes[at].clone()))).unwrap();
             let done = with(&self.device);
             self.remotes[at] = store.read(|st| st.remote().cloned()).unwrap();
             done

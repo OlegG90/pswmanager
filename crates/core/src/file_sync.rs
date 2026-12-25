@@ -191,7 +191,7 @@ fn link_choice(unlinked: &Synced, working: &Path, state: &store::Remote, remote:
 /// ([crate::sync::take_remote_with_key]).
 fn keep_state(store: &Store, working: &Path, remote: &dyn Remote, outcome: &Outcome, in_step: Option<String>) -> Result<(), SyncError> {
     let Some(synced) = in_step else { return Ok(()) };
-    let before = store.read(|s| s.databases.iter().find(|d| d.file == working).and_then(|d| d.remote.clone()));
+    let before = store.read(|s| s.databases.iter().find(|d| d.file == working).and_then(|d| d.remote().cloned()));
     let unchanged = *outcome == Outcome::UpToDate && before.as_ref().is_some_and(|r| r.revision.is_some() && r.synced.as_ref() == Some(&synced));
     if unchanged {
         return Ok(());

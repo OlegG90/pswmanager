@@ -1182,8 +1182,8 @@ first. A service stays connected when no database uses it. One that is connected
 
 **After the update** each database keeps the store it syncs with, and that store becomes a service. Before
 anything goes anywhere new, the app shows once which database will go to which service: **Start**, or **Later**,
-which leaves everything as it was and asks again at the next unlock. An older state file, with one remote
-file per database, is read as a list of one.
+which leaves everything as it was and asks again at the next unlock. The state file has the services already
+(*State*); until they can be connected apart from databases, they are those the databases sync with.
 
 ## Command line
 
@@ -1204,12 +1204,19 @@ with code 2.
 
 ## State
 
-- One JSON file: settings, the list of databases (for each: its file, key file, sync — the remote
-  file and the sync state — and its name and description as last unlocked, for the unlock screen, which
+- One JSON file: settings, the services (clouds, the WebDAV folder, LAN folders), the list of databases (for
+  each: its file, key file, sync — its remote file and sync state in each service, one yet, its sync name and
+  whether its sync is off — and its name and description as last unlocked, for the unlock screen, which
   cannot read the encrypted file), which one opens next, window geometry. **Never** the master password, a
   cloud token or any secret. Site icons are cached in `icons/` beside it.
 - An older state file (one database, a working copy in `sync/`) is read as a list of one; its working
-  copy stays where it is and keeps syncing.
+  copy stays where it is and keeps syncing. One with a single remote file per database is read as a list of
+  one, its service among the services, and the remote file's name as the sync name.
+- **An older version of the app** opens a newer state file: each database's first remote file is written the old
+  way too, so it goes on syncing with that one, and a database whose sync is off does not sync there. The first
+  time it saves, it drops what it does not know. Back in the newer version, the databases sync with the store
+  the older one left them, from where it got to; other services are connected again, a sync name is the remote
+  file's name again, and *Sync this database* is on.
 - **Location:** `pswm.json` next to the exe if that folder is writable; otherwise
   `%APPDATA%\pswmanager\pswm.json`. An exe in the `target` of a checkout keeps it in `.dev-data` at the
   checkout's root, each build in a folder of its own (`.dev-data/release`), so that `npm run clean` leaves

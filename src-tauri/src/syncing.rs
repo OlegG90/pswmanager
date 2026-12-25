@@ -27,7 +27,7 @@ pub fn sync_with_folder(app: AppHandle, window: Window) -> Result<Status, String
 
 /// The local database a new cloud file can start from, if one is open.
 fn local_database(store: &Store) -> Option<PathBuf> {
-    store.read(|s| s.current().filter(|d| d.remote.is_none()).map(|d| d.file.clone()))
+    store.read(|s| s.current().filter(|d| d.remote().is_none()).map(|d| d.file.clone()))
 }
 
 #[derive(Serialize)]
@@ -156,7 +156,7 @@ pub fn stop_sync(app: AppHandle) -> Result<Status, String> {
     if sync::has_pending(&store) {
         return Err("Changes made here are not in the remote file yet: unlock, and they are synced first".into());
     }
-    let Some(file) = store.read(|s| s.current().filter(|d| d.remote.is_some()).map(|d| d.file.clone())) else {
+    let Some(file) = store.read(|s| s.current().filter(|d| d.remote().is_some()).map(|d| d.file.clone())) else {
         return choose(app, |_| {});
     };
     let in_sync_folder = file.starts_with(store.dir().join("sync"));
@@ -172,7 +172,7 @@ pub fn stop_sync(app: AppHandle) -> Result<Status, String> {
     let status = choose(app.clone(), |s| {
         if let Some(known) = s.databases.iter_mut().find(|d| d.file == file) {
             known.file = kept.clone();
-            known.remote = None;
+            known.set_remote(None);
         }
         s.current = Some(kept);
     })?;
@@ -201,7 +201,7 @@ impl SyncTarget {
 
 /// The current database, when it does not sync yet.
 fn unsynced_database(store: &Store) -> Result<PathBuf, String> {
-    match store.read(|s| s.current().map(|d| (d.file.clone(), d.remote.is_some()))) {
+    match store.read(|s| s.current().map(|d| (d.file.clone(), d.remote().is_some()))) {
         None => Err("Choose a database first".into()),
         Some((_, true)) => Err("This database is synced already: stop syncing first".into()),
         Some((file, false)) => Ok(file),

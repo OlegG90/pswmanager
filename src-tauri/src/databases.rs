@@ -60,7 +60,7 @@ pub fn status(store: State<Store>, session: State<Session>, notice: State<Notice
                 name: d.title(),
                 file_name: remote::file_name(&d.file),
                 description: d.description.clone().unwrap_or_default(),
-                sync_kind: d.remote.as_ref().map(|r| r.location.kind()),
+                sync_kind: d.remote().map(|r| r.location.kind()),
             })
             .collect();
         (
@@ -164,12 +164,12 @@ pub fn rename_database_file(app: AppHandle, name: String) -> Result<Status, Stri
     can_switch(&app)?;
     let store = app.state::<Store>();
     let current = store.read(|s| s.current().cloned()).ok_or("Choose a database first")?;
-    let from = current.file;
+    let from = current.file.clone();
     let to = dbfile::renamed(&from, &name)?;
     if store.read(|s| s.lists(&to, Some(&from))) {
         return Err(format!("{} is already in the list: choose another name", to.display()));
     }
-    if matches!(current.remote.map(|r| r.location), Some(remote::Location::Folder { path }) if dbfile::same_file(&path, &to)) {
+    if current.remotes().iter().any(|r| matches!(&r.location, remote::Location::Folder { path } if dbfile::same_file(path, &to))) {
         return Err("That is the remote file this database syncs with: choose another name".into());
     }
     dbfile::rename(&from, &to)?;
@@ -443,7 +443,7 @@ pub(crate) fn open(app: &AppHandle, password: Option<&str>) -> Result<(Listing, 
     let (store, session) = (app.state::<Store>(), app.state::<Session>());
     sync::ensure_working_copy(&store)?;
     let current = store.read(|s| s.current().cloned()).ok_or("Choose a database first")?;
-    let (database, key_file, synced) = (current.file, current.key_file, current.remote.is_some());
+    let (database, key_file, synced) = (current.file.clone(), current.key_file.clone(), current.remote().is_some());
     // Another device may have moved a synced database to a new key meanwhile (#203).
     let vault = Vault::open_current(&store, &database, vault::key(password, key_file.as_deref())?)?;
     let listing = vault.listing();
@@ -592,7 +592,7 @@ pub fn set_database_setting(app: AppHandle, session: State<Session>, setting: ed
 
 /// True when some database in the list is synced with `cloud`.
 pub(crate) fn cloud_in_use(store: &Store, cloud: remote::Cloud) -> bool {
-    store.read(|s| s.databases.iter().any(|d| d.remote.as_ref().and_then(|r| r.location.cloud()) == Some(cloud)))
+    store.read(|s| s.databases.iter().flat_map(|d| d.remotes()).any(|r| r.location.cloud() == Some(cloud)))
 }
 
 /// After a database left the list or stopped syncing: the cloud it used is
@@ -606,5 +606,5 @@ pub(crate) fn forget_if_unused(app: &AppHandle, cloud: Option<remote::Cloud>) {
 
 /// The cloud a database in the list is synced with, if any.
 pub(crate) fn cloud_of(store: &Store, file: &Path) -> Option<remote::Cloud> {
-    store.read(|s| s.databases.iter().find(|d| d.file == file).and_then(|d| d.remote.as_ref()).and_then(|r| r.location.cloud()))
+    store.read(|s| s.databases.iter().find(|d| d.file == file).and_then(|d| d.remote()).and_then(|r| r.location.cloud()))
 }
