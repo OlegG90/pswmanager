@@ -96,6 +96,56 @@ impl PartialEq for Service {
     }
 }
 
+impl Service {
+    /// The store it is in.
+    fn plugin(&self) -> &'static dyn modules::StorePlugin {
+        plugin(self.id())
+    }
+
+    /// Its store's id, as [Cloud::id].
+    pub fn id(&self) -> &'static str {
+        match self {
+            Service::Folder { .. } => FOLDER,
+            Service::Cloud { cloud } => cloud.id(),
+        }
+    }
+
+    /// For messages: "the folder", "Dropbox".
+    pub fn name(&self) -> &'static str {
+        self.plugin().name()
+    }
+
+    /// The databases there; a folder that cannot be reached is offline, never empty.
+    pub fn list(&self) -> Result<Vec<CloudFile>, RemoteError> {
+        match self {
+            Service::Folder { path } => {
+                let folder = synckit::Folder::new(path).map_err(RemoteError::Failed)?;
+                named(database_names(folder.list("").map_err(remote_error)?))
+            }
+            Service::Cloud { cloud } => cloud.list(),
+        }
+    }
+
+    pub fn location(&self, file: CloudFile) -> Location {
+        match self {
+            Service::Folder { path } => Location::Folder { path: path.join(file.name) },
+            Service::Cloud { cloud } => cloud.location(file),
+        }
+    }
+
+    /// [Cloud::create], in a folder too.
+    pub fn create(&self, name: &str, bytes: &[u8]) -> Result<(Location, String), RemoteError> {
+        match self {
+            Service::Folder { path } => {
+                let folder = Folder { path: path.join(name) };
+                let revision = folder.upload(bytes, None)?;
+                Ok((Location::Folder { path: folder.path }, revision))
+            }
+            Service::Cloud { cloud } => cloud.create(name, bytes),
+        }
+    }
+}
+
 /// A store one signs in to: a cloud in the browser, a WebDAV server with its
 /// address and a password.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

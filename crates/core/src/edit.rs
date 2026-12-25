@@ -1039,6 +1039,14 @@ fn changed_at(times: &Times) -> Option<NaiveDateTime> {
     times.last_modification.max(times.location_changed)
 }
 
+/// When anything in the database was last changed: an entry or a group, its
+/// place, or a deletion.
+pub fn newest_change(db: &Database) -> Option<NaiveDateTime> {
+    let entries = db.iter_all_entries().filter_map(|e| changed_at(&e.times));
+    let groups = db.iter_all_groups().filter_map(|g| changed_at(&g.times));
+    entries.chain(groups).chain(db.deleted_objects.values().copied().flatten()).max()
+}
+
 /// True when `db` has it deleted for good since these `times` of it.
 fn deleted(db: &Database, uuid: uuid::Uuid, times: &Times) -> bool {
     db.deleted_objects.get(&uuid).is_some_and(|at| at.is_none() || *at >= changed_at(times))
@@ -1202,6 +1210,7 @@ pub fn keep_ours(theirs: &mut Database, ours: &Database, taking: Taking, older_k
             // Compared whole: a deletion or a group may be all this device adds.
             let before = theirs.clone();
             merge(theirs, ours);
+            crate::identity::record(theirs, ours);
             !same_content(&before, theirs)
         }
     };

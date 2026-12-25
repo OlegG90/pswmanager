@@ -4,11 +4,12 @@
 //! last sync, and the KeePass merge is the app's hook.
 
 use crate::dbfile::{hash_hex, remote_bak, sibling, KeyChange, OpenError, Snapshot};
+use crate::identity::Identity;
 use crate::remote::{revision_of, FileStore, Location, Remote};
 use crate::session::Session;
 use crate::store::{self, Store};
 use crate::sync::{cannot_open, Outcome, SyncError};
-use crate::syncs::OTHER_KEY;
+use crate::syncs::{OTHER_DATABASE, OTHER_KEY};
 use crate::vault::Tie;
 use keepass::Database;
 use std::cell::RefCell;
@@ -124,7 +125,7 @@ pub(crate) fn sync(file: &FileStore, remote: &dyn Remote, store: &Store, session
     }
     let mut taken = None;
     for _ in 0..ATTEMPTS {
-        let hooks = Hooks::new(working, &remote_bak, session);
+        let hooks = Hooks::new(working, &remote_bak, store, session);
         let pass = match engine.sync_file(&dataset, file.store.as_ref(), &file.path, &hooks) {
             // Not linked yet in SyncKit (just linked, or linked before the
             // app synced through it), or the remote file is gone.
@@ -145,13 +146,14 @@ pub(crate) fn sync(file: &FileStore, remote: &dyn Remote, store: &Store, session
             // A download the database saved otherwise went up as saved.
             Ok(Synced::Downloaded | Synced::Merged(_)) => taken.take().unwrap_or(Outcome::Downloaded(Vec::new())),
             // Refused before for a key: locked, the key can't be asked for.
-            Ok(Synced::Deferred) | Err(SyncError::OtherKey) if !session.is_unlocked() => return Ok(Outcome::WaitingForUnlock),
+            Ok(Synced::Deferred) | Err(SyncError::OtherKey | SyncError::OtherDatabase) if !session.is_unlocked() => return Ok(Outcome::WaitingForUnlock),
             // The working copy changed under the merge: decided again.
             Ok(Synced::Deferred) => continue,
             Ok(Synced::Differs | Synced::Missing) => return Err(SyncError::Failed("The remote file could not be linked".into())),
             Err(e) => return Err(e),
         };
         keep_state(store, working, location, remote, &outcome, hooks.in_step.take())?;
+        settle_identity(store, session, working).map_err(|e| SyncError::Failed(format!("Cannot save the sync state: {e}")))?;
         return Ok(outcome);
     }
     Err(SyncError::Failed("The working copy keeps changing; try again in a moment".into()))
@@ -159,14 +161,15 @@ pub(crate) fn sync(file: &FileStore, remote: &dyn Remote, store: &Store, session
 
 /// A pass's failure as the sync says it. A remote file refused before fails
 /// with the reason `verify` gave, which for one no key here opens is
-/// [OTHER_KEY]: the person is asked for the key again. SyncKit keeps that
-/// reason in `synckit.json`, so rewording [OTHER_KEY] turns a refusal kept
-/// from before into a plain failure until the file changes.
+/// [OTHER_KEY], and for another database [OTHER_DATABASE]: the person is asked
+/// again. SyncKit keeps that reason in `synckit.json`, so rewording either
+/// turns a refusal kept from before into a plain failure until the file changes.
 fn failure(e: StoreError, file: &FileStore) -> SyncError {
-    if e.kind == Kind::Data && e.message == OTHER_KEY {
-        return SyncError::OtherKey;
+    match (&e.kind, e.message.as_str()) {
+        (Kind::Data, OTHER_KEY) => SyncError::OtherKey,
+        (Kind::Data, OTHER_DATABASE) => SyncError::OtherDatabase,
+        _ => SyncError::from((file.error)(e)),
     }
-    SyncError::from((file.error)(e))
 }
 
 /// How a database not linked in SyncKit yet links with the remote file, from
@@ -189,6 +192,18 @@ fn link_choice(unlinked: &Synced, working: &Path, state: &store::Remote, remote:
         _ if unchanged_there() => Link::KeepLocal,
         _ => Link::Merge,
     }
+}
+
+/// After a pass that left both sides equal: what the person chose when linking
+/// another database is done, so the next file of another one is asked about,
+/// and the ids are those of the database as it is now.
+fn settle_identity(store: &Store, session: &Session, working: &Path) -> std::io::Result<()> {
+    let now = session.read(|v| v.identity()).ok();
+    store.update_if(|s| {
+        let Some(known) = s.databases.iter_mut().find(|d| d.file == working) else { return false };
+        let agreed = known.agreed.take().is_some();
+        now.is_some_and(|now| known.remember_ids(&now)) || agreed
+    })
 }
 
 /// Keeps the app's sync state in step with a pass that ended with both sides
@@ -227,6 +242,7 @@ struct Hooks<'a> {
     working: &'a Path,
     /// Where the remote file an upload replaces is kept.
     remote_bak: &'a Path,
+    store: &'a Store,
     session: &'a Session,
     read: RefCell<Option<Read>>,
     /// What taking the remote file did, with the entries that differ.
@@ -240,14 +256,15 @@ struct Hooks<'a> {
 }
 
 impl<'a> Hooks<'a> {
-    fn new(working: &'a Path, remote_bak: &'a Path, session: &'a Session) -> Self {
-        Hooks { working, remote_bak, session, read: RefCell::default(), taken: RefCell::default(), problem: RefCell::default(), in_step: RefCell::default() }
+    fn new(working: &'a Path, remote_bak: &'a Path, store: &'a Store, session: &'a Session) -> Self {
+        Hooks { working, remote_bak, store, session, read: RefCell::default(), taken: RefCell::default(), problem: RefCell::default(), in_step: RefCell::default() }
     }
 
     /// Stops the pass with `problem`, which [sync] gives.
     fn fail(&self, problem: SyncError) -> String {
         let message = match &problem {
             SyncError::OtherKey => OTHER_KEY.into(),
+            SyncError::OtherDatabase => OTHER_DATABASE.into(),
             SyncError::Offline(m) | SyncError::SignIn(m) | SyncError::Failed(m) => m.clone(),
         };
         *self.problem.borrow_mut() = Some(problem);
@@ -261,6 +278,12 @@ impl<'a> Hooks<'a> {
 
     fn bytes(&self) -> Result<Vec<u8>, String> {
         fs::read(self.working).map_err(|e| self.fail(SyncError::Failed(format!("Cannot read the working copy: {e}"))))
+    }
+
+    /// Whether a remote file is this database, or one the person chose to link it with.
+    fn is_same(&self, theirs: &Identity) -> bool {
+        let agreed = || self.store.read(|s| s.databases.iter().any(|d| d.file == self.working && d.has_agreed(theirs)));
+        self.session.read(|v| v.identity().is_same(theirs)).unwrap_or(false) || agreed()
     }
 
     fn unsaved(&self) -> bool {
@@ -332,12 +355,14 @@ impl FileHooks for Hooks<'_> {
 
     /// Reads the remote file with the unlocked database's keys. Locked, it
     /// waits for the unlock. A file no key opens, or one that cannot be
-    /// opened, is refused: SyncKit reads it again once it changes, or when the
+    /// opened, is refused, and so is another database, which the person is asked
+    /// about first: SyncKit reads it again once it changes, or when the
     /// person gives a key or asks to sync now ([check_again]). The reason it
     /// keeps names no key and nothing of the file.
     fn verify(&self, remote: &[u8]) -> Verdict {
         let Ok(Some(since)) = self.session.read(|v| v.snapshot()) else { return Verdict::Defer };
         match since.parse(remote) {
+            Ok((theirs, _)) if !self.is_same(&Identity::of(&theirs)) => Verdict::Refuse(self.fail(SyncError::OtherDatabase)),
             Ok((theirs, key_change)) => {
                 *self.read.borrow_mut() = Some(Read { hash: hash_hex(remote), since, theirs, key_change });
                 Verdict::Accept
