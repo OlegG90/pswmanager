@@ -556,7 +556,7 @@ function renderDetail() {
   if (entry.fields.some((f) => isPasskeyField(f.name))) {
     const passkey = passkeyShown(entry.fields)
     values.push(passkey
-      ? row('Passkey', passkey.value!, () => copy(passkey.name, 'Passkey name'))
+      ? row('Passkey', passkey.value, () => copy(passkey.name, 'Passkey name'))
       : el('div', { className: 'row' }, el('span', { className: 'label' }, 'Passkey'), el('span', { className: 'value' }, PASSKEY_UNNAMED)))
   }
   for (const field of entry.fields.filter((f) => f.name !== OTP && !isPasskeyField(f.name))) {
@@ -578,7 +578,7 @@ function renderDetail() {
   }
   if (version) {
     if (version.at.differs.length) {
-      rows.push(el('h3', {}, 'The entry now'), el('div', { className: 'card' }, ...passkeyAsOne(version.at.differs).map((d) =>
+      rows.push(el('h3', {}, 'The entry now'), el('div', { className: 'card' }, ...passkeyAsOne(version.at.differs, shown.fields).map((d) =>
         el('div', { className: 'row now' },
           el('span', { className: 'label' }, labelOf(d.name)),
           el('span', { className: 'value' }, d.protected ? 'differs (not shown)' : d.current ?? 'not in the entry now')))))

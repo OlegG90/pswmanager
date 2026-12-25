@@ -191,7 +191,7 @@ async function versionScreen(entry: EntryDetail, listing: Listing, index: number
   }
   const [rows] = entryLines(at, index)
   if (at.differs.length) {
-    rows.push(el('h2', {}, 'The entry now'), ...passkeyAsOne(at.differs).map((d) =>
+    rows.push(el('h2', {}, 'The entry now'), ...passkeyAsOne(at.differs, entry.fields).map((d) =>
       el('div', { className: 'line' }, el('span', {}, el('small', {}, labelOf(d.name)),
         el('span', {}, d.protected ? 'differs (not shown)' : d.current ?? 'not in the entry now')))))
   }

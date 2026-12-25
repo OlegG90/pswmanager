@@ -34,13 +34,15 @@ describe('entry text', () => {
     expect(formatChanged(['Password', 'KPEX_PASSKEY_CREDENTIAL_ID', 'KPEX_PASSKEY_USERNAME', 'Tags'])).toBe('Password, Passkey, Tags')
   })
 
-  it('makes a passkey one difference: another one, or none now', () => {
+  it('makes a passkey one difference: changed, or none now', () => {
     const pin = { name: 'PIN', current: null, protected: true }
     const user = { name: 'KPEX_PASSKEY_USERNAME', current: null, protected: false }
     const key = { name: 'KPEX_PASSKEY_PRIVATE_KEY_PEM', current: null, protected: true }
-    expect(passkeyAsOne([pin])).toEqual([pin])
-    expect(passkeyAsOne([user, pin, key])).toEqual([pin, { name: 'Passkey', current: null, protected: true }])
-    expect(passkeyAsOne([user, { ...key, protected: false }])).toEqual([{ name: 'Passkey', current: null, protected: false }])
+    expect(passkeyAsOne([pin], [key])).toEqual([pin])
+    expect(passkeyAsOne([user, pin, key], [user, key])).toEqual([pin, { name: 'Passkey', current: null, protected: true }])
+    // Only its user name was removed: the entry still has the passkey.
+    expect(passkeyAsOne([user], [key])).toEqual([{ name: 'Passkey', current: null, protected: true }])
+    expect(passkeyAsOne([user, key], [pin])).toEqual([{ name: 'Passkey', current: null, protected: false }])
   })
 
   it('writes file sizes', () => {

@@ -75,8 +75,8 @@ export const labelOf = (field: string) => LABELS[field] ?? field
 
 /** What a passkey is shown by: its user name, else its site; null when the
  *  entry has neither in the clear. Its other attributes are never shown. */
-export function passkeyShown<T extends Pick<Field, 'name' | 'value' | 'protected'>>(fields: T[]): T | null {
-  const clear = (name: string) => fields.find((f) => f.name === name && f.value && !f.protected)
+export function passkeyShown<T extends Pick<Field, 'name' | 'value' | 'protected'>>(fields: T[]): (T & { value: string }) | null {
+  const clear = (name: string) => fields.find((f): f is T & { value: string } => f.name === name && !!f.value && !f.protected)
   return clear(PASSKEY_USERNAME) ?? clear(PASSKEY_SITE) ?? null
 }
 
@@ -87,12 +87,12 @@ export const PASSKEY_UNNAMED = 'Kept in this entry'
 export const formatChanged = (names: string[]) => [...new Set(names.map((n) => (isPasskeyField(n) ? 'Passkey' : n)))].join(', ')
 
 /** A version's differences, a passkey's attributes as one: it differs (which
- *  of them does is not said), or the entry has none of them now. */
-export function passkeyAsOne(differs: Difference[]): Difference[] {
-  const passkey = differs.filter((d) => isPasskeyField(d.name))
-  if (!passkey.length) return differs
-  const there = passkey.some((d) => d.protected || d.current !== null)
-  return [...differs.filter((d) => !isPasskeyField(d.name)), { name: 'Passkey', current: null, protected: there }]
+ *  of them does is not said), or the entry, whose fields are `now`, has no
+ *  passkey any more. */
+export function passkeyAsOne(differs: Difference[], now: Pick<Field, 'name'>[]): Difference[] {
+  const others = differs.filter((d) => !isPasskeyField(d.name))
+  if (others.length === differs.length) return differs
+  return [...others, { name: 'Passkey', current: null, protected: now.some((f) => isPasskeyField(f.name)) }]
 }
 
 export const titleOf = (entry: { title: string }) => entry.title || '(no title)'
