@@ -877,14 +877,13 @@ pub fn keep_newer(theirs: &mut Database, ours: &Database) -> Vec<EntryId> {
             }
         };
         let before = theirs.entry(id).map(|t| (*t).clone());
-        if apply(theirs, Some(id), &data, &hidden).is_err() || (to_bin && recycle(theirs, id).is_err()) {
+        let Ok((_, filed)) = apply_tracked(theirs, Some(id), &data, &hidden) else {
             continue; // e.g. a TOTP value this app cannot read: their version stays
+        };
+        if to_bin && recycle(theirs, id).is_err() {
+            continue;
         }
-        // Whether `apply` filed their version into history: it does when it
-        // changes the fields, not the tags alone (a history already at its
-        // limit keeps its length, so the length cannot tell).
-        let filed = before.as_ref().is_some_and(|b| theirs.entry(id).is_some_and(|t| t.fields != b.fields));
-        // Their version goes to history, unless changing the fields already put it there.
+        // Their version goes to history, unless applying the data already put it there.
         if took.content() && take_attachments(theirs, &e, before.clone().filter(|_| !filed)) {
             trim_history(theirs, id);
         }
@@ -1138,13 +1137,9 @@ pub fn restore_version(db: &mut Database, id: EntryId, index: usize, saved: Opti
         .filter(|v| v.times.last_modification.map(time_text).as_deref() == saved)
         .ok_or("The entry's history changed meanwhile; open it again")?;
     let data = read(&version, path_of(&snapshot, entry.parent().id()));
-    // As the tracker files it: without its own history.
-    let mut before = (*entry).clone();
-    before.history = None;
-    apply(db, Some(id), &data, hidden)?;
-    // When only the files differ, apply changed nothing and filed nothing.
-    let filed = db.entry(id).and_then(|e| e.history.as_ref().and_then(|h| h.get_entries().first().cloned())).is_some_and(|newest| newest == before);
-    if take_attachments(db, &version, (!filed).then_some(before)) {
+    // Files nothing when only the tags or the files differ: then the files step does.
+    let (_, filed) = apply_tracked(db, Some(id), &data, hidden)?;
+    if take_attachments(db, &version, (!filed).then(|| (*entry).clone())) {
         trim_history(db, id);
     }
     Ok(())
@@ -2328,6 +2323,30 @@ mod tests {
         // Their version once, then the one before it: not their version twice.
         assert_eq!(newest.attachments().count(), 3);
         assert_eq!(next.attachments().count(), 2);
+    }
+
+    #[test]
+    fn keep_newer_files_their_version_once_when_no_field_changed() {
+        let changes: [fn(&mut EntryData); 3] = [
+            |d| d.icon = IconChoice::Builtin { id: 5 },
+            |d| d.expires = Some("2030-01-02T03:04:05Z".into()),
+            |d| d.auto_type.enabled = false,
+        ];
+        for change in changes {
+            let mut theirs = Database::new();
+            let id = apply(&mut theirs, None, &data("x"), &HashSet::new()).unwrap();
+            attach(&mut theirs, id, "a.txt", b"a", &HashSet::new()).unwrap();
+            let mut ours = theirs.clone();
+            apply(&mut ours, Some(id), &with("x", change), &HashSet::new()).unwrap();
+            attach(&mut ours, id, "new.txt", b"new", &HashSet::new()).unwrap();
+            theirs.entry_mut(id).unwrap().times.last_modification = Some(Times::epoch());
+            let their_versions = history_len(&theirs, id);
+
+            assert_eq!(keep_newer(&mut theirs, &ours), [id]);
+            assert_eq!(history_len(&theirs, id), their_versions + 1);
+            assert_eq!(files(&theirs, id).len(), 2);
+            assert_eq!(theirs.entry(id).unwrap().historical(0).unwrap().attachments().count(), 1);
+        }
     }
 
     fn files(db: &Database, id: EntryId) -> Vec<(String, Vec<u8>)> {
