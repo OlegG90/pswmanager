@@ -73,15 +73,17 @@ export function beforeExtension(name: string): number {
 const LABELS: Record<string, string> = { Title: 'Title', [USERNAME]: 'User name', [PASSWORD]: 'Password', [URL_FIELD]: 'URL', Notes: 'Notes', [OTP]: 'TOTP' }
 export const labelOf = (field: string) => LABELS[field] ?? field
 
-/** What a passkey is shown by: its user name, else its site; null when the
- *  entry has neither in the clear. Its other attributes are never shown. */
-export function passkeyShown<T extends Pick<Field, 'name' | 'value' | 'protected'>>(fields: T[]): (T & { value: string }) | null {
-  const clear = (name: string) => fields.find((f): f is T & { value: string } => f.name === name && !!f.value && !f.protected)
-  return clear(PASSKEY_USERNAME) ?? clear(PASSKEY_SITE) ?? null
+/** What the entry's passkey is shown by, and the field that says it (to copy):
+ *  its user name, else its site, else that there is one. Its other attributes
+ *  are never shown. Null without a passkey. */
+export function passkeyShown(fields: Pick<Field, 'name' | 'value' | 'protected'>[]): { text: string; field: string | null } | null {
+  if (!fields.some((f) => isPasskeyField(f.name))) return null
+  for (const name of [PASSKEY_USERNAME, PASSKEY_SITE]) {
+    const text = fields.find((f) => f.name === name && !f.protected)?.value
+    if (text) return { text, field: name }
+  }
+  return { text: 'Kept in this entry', field: null }
 }
-
-/** What stands for a passkey that `passkeyShown` finds nothing for. */
-export const PASSKEY_UNNAMED = 'Kept in this entry'
 
 /** Changed fields in one line, a passkey's attributes named once: `Password, Passkey`. */
 export const formatChanged = (names: string[]) => [...new Set(names.map((n) => (isPasskeyField(n) ? 'Passkey' : n)))].join(', ')

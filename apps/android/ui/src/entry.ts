@@ -1,6 +1,6 @@
 import { isPasskeyField, OTP, PASSWORD, URL_FIELD, USERNAME } from '../../../../src/api'
 import { button, el } from '../../../../src/dom'
-import { formatChanged, formatDateTime, formatSize, labelOf, PASSKEY_UNNAMED, passkeyAsOne, passkeyShown, splitCode, titleOf } from '../../../../src/entry-text'
+import { formatChanged, formatDateTime, formatSize, labelOf, passkeyAsOne, passkeyShown, splitCode, titleOf } from '../../../../src/entry-text'
 import { shownIcon } from '../../../../src/icons'
 import { FAVORITE } from '../../../../src/search'
 import { api, type EntryDetail, type Listing, type Version } from './api'
@@ -73,10 +73,8 @@ function entryLines(entry: EntryDetail, version: number | null): [Node[], () => 
     rows.push(line('URL', entry.url, copy(URL_FIELD), entry.link ? opens() : []))
   }
   // A passkey is one line, whichever attributes it is kept in.
-  if (entry.fields.some((f) => isPasskeyField(f.name))) {
-    const passkey = passkeyShown(entry.fields)
-    rows.push(line('Passkey', passkey?.value ?? PASSKEY_UNNAMED, passkey && copy(passkey.name)))
-  }
+  const passkey = passkeyShown(entry.fields)
+  if (passkey) rows.push(line('Passkey', passkey.text, passkey.field ? copy(passkey.field) : null))
   for (const field of entry.fields.filter((f) => f.name !== OTP && !isPasskeyField(f.name))) {
     const label = labelOf(field.name)
     if (field.protected) rows.push(secretLine(id, label, field.name, version))

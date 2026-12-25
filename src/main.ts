@@ -10,7 +10,7 @@ import { foldingSections, sidebarIcon, type SidebarIcon } from './sidebar-sectio
 import { GROUP_ICONS, icon, iconAction, shownIcon, type SharedIcon } from './icons'
 import { sidebarResizer } from './sidebar-resize'
 import { ask, askText, choose, isAsking } from './modal'
-import { formatChanged, formatDate, formatDateTime, formatSize, labelOf, PASSKEY_UNNAMED, passkeyAsOne, passkeyShown, splitCode, titleOf } from './entry-text'
+import { formatChanged, formatDate, formatDateTime, formatSize, labelOf, passkeyAsOne, passkeyShown, splitCode, titleOf } from './entry-text'
 import { actionFor, type Action } from './keys'
 import { ALL, editable, expiry, FAVORITE, GROUPS, inTrash, isTemplate, sameFilter, search, tagsOf, TEMPLATES, TRASH, UNTAGGED, type Filter } from './search'
 import { renderSettings, settingsTab, showSettingsTab, SETTINGS_TABS, type SettingsTab } from './settings'
@@ -462,20 +462,22 @@ function move(step: number) {
 
 // ---------------------------------------------------------------- detail
 
-/** A field's row. Clicking its value does what its Copy icon does;
+/** A field's row. Clicking its value does what its Copy icon does (none without `copyValue`);
  *  `copyKey` is the Copy shortcut, for the icon's tooltip. */
 function row(
   label: string,
   value: string,
-  copyValue: () => void,
+  copyValue: (() => void) | null,
   { actions = [], copyKey, valueClass = '' }: { actions?: HTMLButtonElement[]; copyKey?: string; valueClass?: string } = {},
 ): HTMLDivElement {
+  const shown = el('span', { className: `value ${valueClass}` }, value)
+  const copyAction = copyValue ? [iconAction('copy', copyKey ? `Copy (${copyKey})` : 'Copy', copyValue)] : []
   return el(
     'div',
     { className: 'row' },
     el('span', { className: 'label' }, label),
-    copyOnClick(el('span', { className: `value ${valueClass}` }, value), copyValue),
-    el('span', { className: 'actions' }, iconAction('copy', copyKey ? `Copy (${copyKey})` : 'Copy', copyValue), ...actions),
+    copyValue ? copyOnClick(shown, copyValue) : shown,
+    el('span', { className: 'actions' }, ...copyAction, ...actions),
   )
 }
 
@@ -553,11 +555,10 @@ function renderDetail() {
     if (entry.fields.some((f) => f.name === OTP)) values.push(secretRow('TOTP', OTP))
   } else if (hasTotp(entry)) values.push(totpRow(entry.id))
   // A passkey is one row, whichever attributes it is kept in.
-  if (entry.fields.some((f) => isPasskeyField(f.name))) {
-    const passkey = passkeyShown(entry.fields)
-    values.push(passkey
-      ? row('Passkey', passkey.value, () => copy(passkey.name, 'Passkey name'))
-      : el('div', { className: 'row' }, el('span', { className: 'label' }, 'Passkey'), el('span', { className: 'value' }, PASSKEY_UNNAMED)))
+  const passkey = passkeyShown(entry.fields)
+  if (passkey) {
+    const { text, field } = passkey
+    values.push(row('Passkey', text, field ? () => copy(field, 'Passkey name') : null))
   }
   for (const field of entry.fields.filter((f) => f.name !== OTP && !isPasskeyField(f.name))) {
     if (field.protected) {

@@ -1,7 +1,7 @@
 /** Parts of the entry editor that PswManager for Windows and for Android share. */
 import { isTotpLayoutField, type Attachment, type EntryData, type FieldData, type FileChange, type GeneratorOptions, type StagedFile, type Strength } from './api'
 import { button, el } from './dom'
-import { dateOf, formatSize, formatTags, keep, parseTags, PASSKEY_UNNAMED, passkeyShown, singleLine, startOfDay, textareaLines, trimmedLine } from './entry-text'
+import { dateOf, formatSize, formatTags, keep, parseTags, passkeyShown, singleLine, startOfDay, textareaLines, trimmedLine } from './entry-text'
 import { FAVORITE } from './search'
 import { iconAction, icon, protectedIcon, shownIcon } from './icons'
 
@@ -242,7 +242,7 @@ export function passkeyEditor(fields: FieldData[]) {
     rows.focus()
   })
   const element = el('div', { className: 'passkey' },
-    el('div', { className: 'passkey-name' }, el('span', {}, passkeyShown(fields)?.value ?? PASSKEY_UNNAMED), unlock))
+    el('div', { className: 'passkey-name' }, el('span', {}, passkeyShown(fields)?.text ?? ''), unlock))
   return { element, value: () => (rows ? readFields(rows) : fields) }
 }
 

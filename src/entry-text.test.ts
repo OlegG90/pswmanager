@@ -24,10 +24,11 @@ describe('entry text', () => {
     const user = { name: 'KPEX_PASSKEY_USERNAME', value: 'alice', protected: false }
     const site = { name: 'KPEX_PASSKEY_RELYING_PARTY', value: 'shop.example', protected: false }
     const key = { name: 'KPEX_PASSKEY_PRIVATE_KEY_PEM', value: 'secret', protected: true }
-    expect(passkeyShown([key, site, user])).toBe(user)
-    expect(passkeyShown([key, site, { ...user, value: '' }])).toBe(site)
-    expect(passkeyShown([key, site, { ...user, protected: true }])).toBe(site)
-    expect(passkeyShown([key])).toBeNull()
+    expect(passkeyShown([key, site, user])).toEqual({ text: 'alice', field: user.name })
+    expect(passkeyShown([key, site, { ...user, value: '' }])).toEqual({ text: 'shop.example', field: site.name })
+    expect(passkeyShown([key, site, { ...user, protected: true }])).toEqual({ text: 'shop.example', field: site.name })
+    expect(passkeyShown([key])).toEqual({ text: 'Kept in this entry', field: null })
+    expect(passkeyShown([{ name: 'PIN', value: '1234', protected: false }])).toBeNull()
   })
 
   it('names a changed passkey once', () => {
