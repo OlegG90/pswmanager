@@ -305,15 +305,7 @@ impl Vault {
     /// Saves the database with another cipher and / or key derivation, as a
     /// change on the file as it is now.
     pub fn set_encryption(&mut self, wanted: &encryption::Encryption) -> Result<(), String> {
-        self.change(|db, _| {
-            let before = encryption::of(&db.config);
-            encryption::apply(&mut db.config, wanted)?;
-            // KeePass keeps no time of its own for it; a merge asks which device changed it later.
-            if encryption::of(&db.config) != before {
-                db.meta.settings_changed = Some(keepass::db::Times::now());
-            }
-            Ok(())
-        })
+        self.change(|db, _| encryption::change(db, wanted))
     }
 
     /// Saves the database with a new master password and / or key file (at

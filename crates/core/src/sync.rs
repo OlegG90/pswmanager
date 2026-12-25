@@ -1173,6 +1173,12 @@ mod tests {
 
     #[test]
     fn a_key_changed_with_one_store_in_reach_ends_in_both() {
+        for in_turn in [false, true] {
+            a_key_changed_apart(in_turn);
+        }
+    }
+
+    fn a_key_changed_apart(in_turn: bool) {
         let (mut pc, mut phone) = TwoStores::pair();
         let new = || DatabaseKey::new().with_password("new");
         pc.device.session.with_mut(|v| v.change_key((Some("test"), None), Some("new"), None)).unwrap();
@@ -1186,7 +1192,7 @@ mod tests {
         for at in [0, 1] {
             phone.on(at, |d| check_again(&d.store));
         }
-        settle(&mut pc, &mut phone, [0, 1], false);
+        settle(&mut pc, &mut phone, [0, 1], in_turn);
         assert!(pc.device.uses_key("new") && phone.device.uses_key("new"));
         assert!(Vault::open(&pc.path(1), Some("new"), None).is_ok());
         assert_eq!(pc.device.password_here("Mail"), "from the phone");
@@ -1296,5 +1302,6 @@ mod tests {
         s.edit_here("Mail", "from the PC");
         assert!(matches!(s.sync(), Ok(Outcome::Merged(_))));
         assert_eq!(s.session.read(|v| v.settings().encryption).unwrap(), wanted);
+        assert_eq!(s.password_here("Mail"), "from the PC");
     }
 }

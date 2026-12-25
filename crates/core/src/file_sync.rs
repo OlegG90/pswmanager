@@ -263,12 +263,15 @@ impl<'a> Hooks<'a> {
     /// database and the working copy, merged with this device's changes or
     /// not; false when the working copy changed since, or the database was
     /// locked meanwhile.
+    ///
     /// Of two files that tell the same the one with the smaller hash stays,
     /// on every device: devices that reached different stores make such files,
     /// and would go on replacing each other's.
-    fn take(&self, read: Read, raw: &[u8], merge: bool) -> Result<bool, String> {
-        if matches!(read.key_change, KeyChange::Same) && hash_hex(&self.bytes()?) < read.hash {
-            if let Some(tie) = self.session.read(|v| v.tie(&read.since, &read.theirs, merge)).ok().flatten() {
+    fn take(&self, read: Read, raw: &[u8], mut merge: bool) -> Result<bool, String> {
+        let same_key = matches!(read.key_change, KeyChange::Same);
+        let tie = if same_key { self.session.read(|v| v.tie(&read.since, &read.theirs, merge)).ok().flatten() } else { None };
+        if let Some(tie) = tie {
+            if hash_hex(&self.bytes()?) < read.hash {
                 if tie == Tie::Undecided {
                     self.keep_remote(raw)?;
                 }
@@ -276,6 +279,7 @@ impl<'a> Hooks<'a> {
                 *self.taken.borrow_mut() = Some(Outcome::Uploaded);
                 return Ok(true);
             }
+            merge = false; // the remote file as it is
         }
         let taken = self.session.with_mut(|v| v.take_remote(&read.since, read.theirs, read.key_change, raw, merge));
         let outcome = match taken {

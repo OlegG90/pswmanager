@@ -170,8 +170,9 @@ open database (unlocked: every change is a save), next to *Settings → Sync*.
   `DefaultUserNameChanged`, `RecycleBinChanged` for the recycle bin turned on or off, `SettingsChanged` for the history
   limits, the colour and the advice on changing the key together); the newer wins. The key follows
   `MasterKeyChanged` the same way (back to a key the database was moved off only once the user gives it,
-  above), and the encryption goes with the key and, on keys changed at the same time, with the newer
-  `SettingsChanged`, which changing the encryption in this app sets; with equal times, or none on the
+  above), and the encryption goes with the key and, on keys changed at the same time, with its own
+  later change, which this app keeps in the database's custom data (`PSWM_ENCRYPTION_CHANGED`, Unix seconds), as
+  KeePass has no time for it; with equal times, or none on the
   other side, the key and the encryption stay this device's. A file on this PC that another program changed on
   the same key is taken as it is now, its encryption too.
 
@@ -957,16 +958,18 @@ working copy has changed since that sync.
   beside the database's file (the clouds also keep their own version history).
 - **Groups** are merged by their own times: one only this device has is added, unless it was deleted there
   after its last change here; a newer name, icon, note or other detail is taken, and so is a newer place. Two
-  groups with one name in one place, made on two devices, are one group. A group deleted here (moved to the
-  bin) goes to the bin there, unless an entry in it was changed there later; an entry new or moved here goes
-  into its group under the name that group has there.
+  groups with one name in one place, made on two devices, are one group. A group deleted on one side (moved to
+  the bin, or for good) is deleted on the other, unless an entry in it was changed or moved there later: then
+  the group stays, or comes back, with what is in it. An entry new or moved here goes into its group under the
+  name that group has there.
 - **The database's settings and encryption** are merged as *Database settings* says.
 - **Two equal versions:** devices can make files that hold the same data and differ in their bytes, and would
   go on replacing each other's for ever. Of two such files on the same key, the one with the smaller SHA-256
   is kept, on every device. A difference in an entry, a group, a setting, the encryption, custom data or a
   deletion is merged, not settled by the hash. Only what no time tells the newer version of is settled so, and
   only when both files changed since the last sync: an icon no entry uses, say, or two edits within the same
-  second. The remote file is then kept as `<name>.kdbx.remote.bak` before it is replaced.
+  second. The file that gives way is then kept: the remote one as `<name>.kdbx.remote.bak`, this device's as
+  `<name>.kdbx.bak`.
 - **Upload is conditional:** it succeeds only if the remote file is still at the revision the decision was
   made on (Dropbox `update` mode with `rev`, OneDrive `If-Match`; Google Drive: the revision is checked
   right before the upload; a LAN file: its hash is checked before the rename). Otherwise the sync starts
