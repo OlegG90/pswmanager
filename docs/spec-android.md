@@ -568,6 +568,26 @@ background.
   devices*), asked when it is connected to: without it Android drops the connection, which looks like a
   server that does not answer. A Tailscale address goes through its VPN and needs none.
 
+### Syncing with every connected service (planned)
+
+**Not in the app yet.** The database will sync with every connected service instead of one store; the rules are in
+*Syncing with every connected service* in `spec.md`, and the screens in
+[design/sync-every-service.html](design/sync-every-service.html). They win over the rest of this document where the two
+differ (*Stop syncing*, *Sync with Dropbox…* and the others, syncing by hand). What differs on the phone:
+
+- **Services** are the clouds and the WebDAV folder. The first run still picks one, and the file in it;
+  the rest are connected in *Settings → Sync*.
+- **A local file** keeps its document as the remote file and syncs with the connected services besides. The
+  document is this database's own, not a service: it is not offered to another database. Its name is the
+  sync name, which *Choose the file again…* does not change.
+- **The visible copy** stays one, whatever the number of services. When the last service is disconnected, it
+  becomes the database's file, as after *Stop syncing* now.
+- **The background upload** sends the working copy to every service that lacks it, each conditional on its own
+  revision. A service it could not reach is tried again alone; one whose file changed, or that has not been
+  joined yet, waits for the next unlock.
+- **The status line** and the *Sync* sheet show the services as on Windows; *Sync now* and the pull sync with all.
+- *Use another database…* signs out of every service, as it does now of the one.
+
 ## State
 
 - One JSON file in the app's private storage: settings, the database (its file's URI, key file URI, sync —
