@@ -261,11 +261,8 @@ fn link_file(
     // With the database unlocked, the remote file must open with its key:
     // otherwise every sync would fail, or Keep this file would replace a
     // database with other credentials.
-    let theirs = match key {
-        Some(key) => Some(key.parse(&bytes).map_err(|e| format!("The remote file does not open with this database's key ({e})"))?.0),
-        None => None,
-    };
-    let theirs = theirs.as_ref().map(Identity::of);
+    let opened = key.map(|key| key.parse(&bytes).map_err(|e| format!("The remote file does not open with this database's key ({e})"))).transpose()?;
+    let theirs = opened.map(|(db, _)| Identity::of(&db));
     let other = theirs.filter(|theirs| store.read(|s| s.databases.iter().any(|d| d.file == file && !d.is_same(theirs))));
     if other.is_some() && !others_too {
         return Err("That file is another database, not this one".into());
@@ -292,8 +289,7 @@ fn link_file(
         .update(|s| {
             if let Some(known) = s.databases.iter_mut().find(|d| d.file == file) {
                 known.set_remote(Some(store::Remote { location, revision, synced }));
-                // The person chose to put the two together: the sync does.
-                known.ids.extend(other.iter().map(|other| other.own().to_string()));
+                known.agreed = other.map(|other| other.own().to_string());
             }
         })
         .map_err(|e| format!("Cannot save the sync state: {e}"))?;

@@ -478,18 +478,21 @@ impl Vault {
     /// Merges `theirs`, another database, into this one, which keeps its key
     /// and encryption. When `theirs` was on a key of its own (`their_key`),
     /// the key counts as changed now: for a device that still has the other
-    /// database, it is.
+    /// database, it is. Its file opens with that key until it is written with
+    /// this one's, but never moves this database onto it.
     pub fn merge_database(&mut self, theirs: &Database, their_key: &DatabaseKey) -> Result<(), String> {
         let same_key = self.uses_key(their_key)?;
         self.change(|db, _| {
             let mut merged = theirs.clone();
             edit::keep_ours(&mut merged, db, Taking::Merged, true);
             if !same_key {
-                merged.meta.master_key_changed = Some(keepass::db::Times::now());
+                merged.meta.master_key_changed = theirs.meta.master_key_changed.max(Some(keepass::db::Times::now()));
             }
             *db = merged;
             Ok(())
-        })
+        })?;
+        self.file_mut()?.keep_as_replaced(their_key.clone());
+        Ok(())
     }
 
     /// The database is the file `raw` from now on, another one that `key`

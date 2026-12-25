@@ -153,6 +153,7 @@ pub(crate) fn sync(file: &FileStore, remote: &dyn Remote, store: &Store, session
             Err(e) => return Err(e),
         };
         keep_state(store, working, location, remote, &outcome, hooks.in_step.take())?;
+        settle_identity(store, session, working).map_err(|e| SyncError::Failed(format!("Cannot save the sync state: {e}")))?;
         return Ok(outcome);
     }
     Err(SyncError::Failed("The working copy keeps changing; try again in a moment".into()))
@@ -191,6 +192,18 @@ fn link_choice(unlinked: &Synced, working: &Path, state: &store::Remote, remote:
         _ if unchanged_there() => Link::KeepLocal,
         _ => Link::Merge,
     }
+}
+
+/// After a pass that left both sides equal: what the person chose when linking
+/// another database is done, so the next file of another one is asked about,
+/// and the ids are those of the database as it is now.
+fn settle_identity(store: &Store, session: &Session, working: &Path) -> std::io::Result<()> {
+    let now = session.read(|v| v.identity()).ok();
+    store.update_if(|s| {
+        let Some(known) = s.databases.iter_mut().find(|d| d.file == working) else { return false };
+        let agreed = known.agreed.take().is_some();
+        now.is_some_and(|now| known.remember_ids(&now)) || agreed
+    })
 }
 
 /// Keeps the app's sync state in step with a pass that ended with both sides
@@ -269,8 +282,8 @@ impl<'a> Hooks<'a> {
 
     /// Whether a remote file is this database, or one the person chose to link it with.
     fn is_same(&self, theirs: &Identity) -> bool {
-        let chosen = || self.store.read(|s| s.databases.iter().any(|d| d.file == self.working && d.ids.iter().any(|id| id == theirs.own())));
-        self.session.read(|v| v.identity().is_same(theirs)).unwrap_or(false) || chosen()
+        let agreed = || self.store.read(|s| s.databases.iter().any(|d| d.file == self.working && d.has_agreed(theirs)));
+        self.session.read(|v| v.identity().is_same(theirs)).unwrap_or(false) || agreed()
     }
 
     fn unsaved(&self) -> bool {

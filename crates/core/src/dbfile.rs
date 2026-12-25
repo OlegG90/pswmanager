@@ -285,6 +285,15 @@ impl DbFile {
         self.replaced.retain(|k| k != key);
     }
 
+    /// Keeps `key`, of another database merged into this one, as one the file
+    /// was moved off: it opens a copy still on it, and is never followed.
+    pub fn keep_as_replaced(&mut self, key: DatabaseKey) {
+        self.forget_key(&key);
+        if key != self.key {
+            self.replaced.push(key);
+        }
+    }
+
     /// Writes the file with `key` from now on (another device's newer one),
     /// keeping the one it had among the replaced ones.
     fn use_key(&mut self, key: DatabaseKey) {

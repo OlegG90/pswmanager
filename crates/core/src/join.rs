@@ -50,14 +50,16 @@ pub struct Joined {
     pub kept: Option<PathBuf>,
     /// The file chosen by hand ([choose]), no longer needed there: the person
     /// is asked whether to delete it ([delete]).
-    pub left: Option<Left>,
+    pub leftover: Option<Leftover>,
 }
 
 /// A file of another name left in the service, as it was read.
 #[derive(Debug)]
-pub struct Left {
+pub struct Leftover {
     pub location: Location,
     revision: String,
+    /// The database that was joined with it.
+    database: PathBuf,
 }
 
 /// What the person says of two databases.
@@ -76,7 +78,7 @@ pub enum Answer {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Side {
     pub name: String,
-    pub bytes: usize,
+    pub size: usize,
     /// How many entries it has and when it was last changed; `None` for a
     /// file that is not opened.
     pub entries: Option<usize>,
@@ -86,6 +88,8 @@ pub struct Side {
 /// A file met in a service that waits for the person's answer. It may hold the
 /// key given for it, so it goes when the database locks.
 pub struct Met {
+    /// The file of the database that met it.
+    database: PathBuf,
     pub location: Location,
     pub ours: Side,
     pub theirs: Side,
@@ -94,8 +98,11 @@ pub struct Met {
     /// The file as it was read, still encrypted, and its revision then.
     raw: Vec<u8>,
     revision: String,
-    /// The key that opens it, once one is known.
+    /// The key that opens it, once one is known, and whether the person gave it
+    /// for this file. Only one given may move the database onto it: another
+    /// may be one it was moved off, which somebody else knows.
     key: Option<DatabaseKey>,
+    given: bool,
 }
 
 /// Without the file and its key.
@@ -139,6 +146,15 @@ fn joining(store: &Store, session: &Session) -> Result<Known, SyncError> {
     Ok(known)
 }
 
+/// [joining] for the database that met a file: another may be open by now.
+fn joining_with(store: &Store, session: &Session, database: &Path) -> Result<Known, SyncError> {
+    let known = joining(store, session)?;
+    if known.file != database {
+        return Err(failed("Another database is open now"));
+    }
+    Ok(known)
+}
+
 /// The database's file in `service`, when it has one there already.
 fn joined_at(known: &Known, service: &Service) -> Option<Location> {
     known.remotes().iter().map(|r| &r.location).find(|l| l.service().as_ref() == Some(service)).cloned()
@@ -149,6 +165,13 @@ fn joined_at(known: &Known, service: &Service) -> Option<Location> {
 fn named(files: Vec<CloudFile>, name: &str) -> Vec<CloudFile> {
     let (exact, others): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| f.name == name);
     if exact.is_empty() { others.into_iter().filter(|f| f.name.to_lowercase() == name.to_lowercase()).collect() } else { exact }
+}
+
+/// The one of `files` that goes by `name`, if any; several, which are for the
+/// person ([Meeting::Several]), are the error.
+fn only_one(files: Vec<CloudFile>, name: &str) -> Result<Option<CloudFile>, Vec<CloudFile>> {
+    let mut there = named(files, name);
+    if there.len() > 1 { Err(there) } else { Ok(there.pop()) }
 }
 
 /// Joins the unlocked database with `service`: with the file of its sync name
@@ -162,17 +185,15 @@ pub fn join(store: &Store, session: &Session, service: &Service) -> Result<Meeti
     }
     let name = known.sync_name();
     for _ in 0..ATTEMPTS {
-        let mut there = named(service.list()?, &name);
-        if there.len() > 1 {
-            return Ok(Meeting::Several(there));
-        }
-        if let Some(file) = there.pop() {
-            return meet(store, session, &known, service.location(file), false);
+        match only_one(service.list()?, &name) {
+            Err(several) => return Ok(Meeting::Several(several)),
+            Ok(Some(file)) => return meet(store, session, &known, service.location(file), false),
+            Ok(None) => {}
         }
         let bytes = read(&known.file)?;
         match service.create(&name, &bytes) {
             Ok((location, revision)) => {
-                connect(store, &known, store::Remote { location, revision: Some(revision), synced: Some(hash_hex(&bytes)) })?;
+                connect_equal(store, &known, location, revision, &bytes)?;
                 return Ok(Meeting::Joined(Joined::default()));
             }
             // Another device made one meanwhile.
@@ -212,8 +233,8 @@ pub fn choose(store: &Store, session: &Session, service: &Service, file: CloudFi
     let known = joining(store, session)?;
     sync::service_on(store, service)?;
     let files = service.list()?;
-    if files.iter().filter(|f| f.name == file.name).count() > 1 {
-        return Ok(Meeting::Several(files.into_iter().filter(|f| f.name == file.name).collect()));
+    if let Err(several) = only_one(files.clone(), &file.name) {
+        return Ok(Meeting::Several(several));
     }
     let own = named(files, &known.sync_name());
     if own.contains(&file) {
@@ -223,13 +244,17 @@ pub fn choose(store: &Store, session: &Session, service: &Service, file: CloudFi
     if store.read(|s| taken(s, &location)) {
         return Err(failed("That file is another listed database's"));
     }
-    if joined_at(&known, service).is_none() && !own.is_empty() {
+    if !own.is_empty() {
         let first = join(store, session, service)?;
         if !matches!(first, Meeting::Joined(_)) {
             return Ok(first);
         }
+        // Merged now, not at the next sync: the answer about the chosen file
+        // may replace this database, and what that file had with it.
+        let joined = store.read(|s| s.current().and_then(|d| joined_at(d, service))).ok_or_else(|| failed("The database is not synced"))?;
+        sync::sync_one(&joined, store, session, &known.file)?;
     }
-    let known = joining(store, session)?;
+    let known = joining_with(store, session, &known.file)?;
     meet(store, session, &known, location, true)
 }
 
@@ -239,22 +264,24 @@ fn meet(store: &Store, session: &Session, known: &Known, location: Location, cho
         return Err(failed("The file there is a database in the list, not a copy to sync with"));
     }
     let (raw, revision) = location.open().download()?;
-    let ours = Side { name: crate::remote::file_name(&known.file), bytes: read(&known.file)?.len(), ..side(session)? };
-    let theirs = Side { name: location.file_name(), bytes: raw.len(), entries: None, changed: None };
-    weigh(store, session, known, Met { location, ours, theirs, chosen, raw, revision, key: None }, None)
+    let (entries, changed) = session.read(Vault::size_and_age).map_err(failed)?;
+    let ours = Side { name: crate::remote::file_name(&known.file), size: read(&known.file)?.len(), entries: Some(entries), changed };
+    let theirs = Side { name: location.file_name(), size: raw.len(), entries: None, changed: None };
+    weigh(store, session, known, Met { database: known.file.clone(), location, ours, theirs, chosen, raw, revision, key: None, given: false }, None)
 }
 
 /// The key the person gave for a file on another key: it is tried on it, and
 /// a file it opens is joined or asked about as any other. One it does not open
 /// is asked for again.
 pub fn with_key(store: &Store, session: &Session, met: Met, key: DatabaseKey) -> Result<Meeting, SyncError> {
-    let known = joining(store, session)?;
+    let known = joining_with(store, session, &met.database)?;
     weigh(store, session, &known, met, Some(key))
 }
 
 /// Opens the file met, with the keys known or the one `given`, and joins it
 /// when nothing is to be asked.
 fn weigh(store: &Store, session: &Session, known: &Known, mut met: Met, given: Option<DatabaseKey>) -> Result<Meeting, SyncError> {
+    met.given = given.is_some();
     let opened = match given {
         Some(key) => open_given(&met.raw, key)?,
         None => match snapshot(session)?.open(&met.raw) {
@@ -266,20 +293,26 @@ fn weigh(store: &Store, session: &Session, known: &Known, mut met: Met, given: O
     let Some((theirs, key)) = opened else { return Ok(Meeting::OtherKey(Box::new(met))) };
     (met.theirs.entries, met.theirs.changed) = (Some(theirs.iter_all_entries().count()), newest_change(&theirs));
     let same_key = session.read(|v| v.uses_key(&key)).map_err(failed)?.map_err(failed)?;
-    met.key = Some(key.clone());
+    met.key = Some(key);
     if !is_same(session, &theirs)? || met.chosen && !same_key {
         return Ok(Meeting::OtherDatabase(Box::new(met)));
     }
-    if !same_key {
-        // The sync merges the two and keeps the newer key.
-        session.with_mut(|v| v.remember_key(key)).map_err(failed)?;
-    }
+    remember_given(session, &met)?;
     if met.chosen {
         merge_same(session, &met)?;
     } else {
         link(store, known, &met.location)?;
     }
     Ok(Meeting::Joined(finish(store, session, met, None)))
+}
+
+/// Keeps the key the person gave for the file met, a copy of this very
+/// database, for its merge, which keeps the newer key.
+fn remember_given(session: &Session, met: &Met) -> Result<(), SyncError> {
+    match &met.key {
+        Some(key) if met.given => session.with_mut(|v| v.remember_key(key.clone())).map_err(failed),
+        _ => Ok(()),
+    }
 }
 
 /// The file `raw` opened with the key the person gave; `None` when it does not open it.
@@ -294,33 +327,29 @@ fn open_given(raw: &[u8], key: DatabaseKey) -> Result<Option<(Database, Database
 
 /// Does what the person said with the file met. A copy of the file that gives
 /// way, or that is merged into another database, is kept beside the
-/// database's. Nothing is replaced when either file changed since the
+/// database's. Nothing is done when the file in the service changed since the
 /// question was asked, which is then asked anew ([join]).
 pub fn answer(store: &Store, session: &Session, met: Met, answer: Answer) -> Result<Joined, SyncError> {
-    let known = joining(store, session)?;
+    let known = joining_with(store, session, &met.database)?;
     if let Some(service) = met.location.service() {
         sync::service_on(store, &service)?;
     }
-    if answer != Answer::KeepOurs && met.key.is_none() {
-        return Err(failed("A file that does not open can only be replaced"));
+    if met.location.open().revision()?.as_ref() != Some(&met.revision) {
+        return Err(failed(format!("{} changed meanwhile: look at it again", met.location.file_name())));
     }
     let kept = match (answer, &met.key) {
         (Answer::UseTheirs, Some(key)) => {
             let kept = session.with_mut(|v| use_theirs(v, &known.file, &met.raw, key.clone())).map_err(failed)?;
-            let ids = identity(session)?.to_ids();
-            store.update(|s| s.databases.iter_mut().filter(|d| d.file == known.file).for_each(|d| d.ids = ids.clone())).map_err(failed)?;
             if !met.chosen {
-                connect(store, &known, store::Remote { location: met.location.clone(), revision: Some(met.revision.clone()), synced: Some(hash_hex(&met.raw)) })?;
+                connect_equal(store, &known, met.location.clone(), met.revision.clone(), &met.raw)?;
             }
             kept
         }
         (Answer::Merge, Some(key)) => {
             let (theirs, _) = open_given(&met.raw, key.clone())?.ok_or_else(|| failed("The file does not open any more"))?;
             let kept = keep(&known.file, &met.raw).map_err(failed)?;
-            let same = is_same(session, &theirs)?;
-            // Also for the sync: the file there is on that key until it is written.
-            session.with_mut(|v| v.remember_key(key.clone())).map_err(failed)?;
-            if same {
+            if is_same(session, &theirs)? {
+                remember_given(session, &met)?;
                 merge_same(session, &met)?;
             } else {
                 session.with_mut(|v| v.merge_database(&theirs, key)).map_err(failed)?;
@@ -331,16 +360,18 @@ pub fn answer(store: &Store, session: &Session, met: Met, answer: Answer) -> Res
             }
             kept
         }
-        _ => {
+        (Answer::KeepOurs, _) => {
             let kept = keep(&known.file, &met.raw).map_err(failed)?;
             if !met.chosen {
                 let bytes = read(&known.file)?;
                 let revision = met.location.open().upload(&bytes, Some(&met.revision))?;
-                connect(store, &known, store::Remote { location: met.location.clone(), revision: Some(revision), synced: Some(hash_hex(&bytes)) })?;
+                connect_equal(store, &known, met.location.clone(), revision, &bytes)?;
             }
             kept
         }
+        (_, None) => return Err(failed("A file that does not open can only be replaced")),
     };
+    sync::remember_identity(store, &known.file, &identity(session)?);
     Ok(finish(store, session, met, Some(kept)))
 }
 
@@ -348,8 +379,10 @@ pub fn answer(store: &Store, session: &Session, met: Met, answer: Answer) -> Res
 /// the database to go to the service under its own name, when it is not there
 /// yet; what that asks, or why it fails, the next [join] says again.
 fn finish(store: &Store, session: &Session, met: Met, kept: Option<PathBuf>) -> Joined {
+    // Another service may have refused a file that is this database by now.
+    sync::check_again(store);
     if !met.chosen {
-        return Joined { kept, left: None };
+        return Joined { kept, leftover: None };
     }
     if let Some(service) = met.location.service() {
         let there = store.read(|s| s.current().is_some_and(|d| joined_at(d, &service).is_some()));
@@ -357,21 +390,27 @@ fn finish(store: &Store, session: &Session, met: Met, kept: Option<PathBuf>) -> 
             let _ = join(store, session, &service);
         }
     }
-    Joined { kept, left: Some(Left { location: met.location, revision: met.revision }) }
+    Joined { kept, leftover: Some(Leftover { location: met.location, revision: met.revision, database: met.database }) }
 }
 
 /// Deletes the file chosen by hand from the service, as the person said to;
-/// not one that changed since it was read, nor one of two that share its name.
-pub fn delete(left: &Left) -> Result<(), SyncError> {
-    let changed = || failed(format!("{} changed meanwhile: it was not deleted", left.location.file_name()));
-    if let Some(service) = left.location.service() {
-        let name = left.location.file_name();
+/// not before the database is there with all it took from it, nor one that
+/// changed since it was read, nor one of two that share its name.
+pub fn delete(store: &Store, leftover: &Leftover) -> Result<(), SyncError> {
+    let name = leftover.location.file_name();
+    let changed = || failed(format!("{name} changed meanwhile: it was not deleted"));
+    if let Some(service) = leftover.location.service() {
+        let known = store.read(|s| s.databases.iter().find(|d| d.file == leftover.database).cloned());
+        let sent = known.is_some_and(|d| joined_at(&d, &service).is_some_and(|there| !sync::behind(&d).contains(&there)));
+        if !sent {
+            return Err(failed(format!("{name} is kept until the database is synced there")));
+        }
         if service.list()?.iter().filter(|f| f.name == name).count() != 1 {
             return Err(changed());
         }
     }
-    let file = left.location.open().file_store()?;
-    let when = synckit::Precondition::IfMatch(crate::remote::revision_of(&left.revision));
+    let file = leftover.location.open().file_store()?;
+    let when = synckit::Precondition::IfMatch(crate::remote::revision_of(&leftover.revision));
     file.store.delete(&file.path, when).map_err(|e| match (file.error)(e) {
         RemoteError::Changed => changed(),
         e => e.into(),
@@ -409,6 +448,12 @@ fn link(store: &Store, known: &Known, location: &Location) -> Result<(), SyncErr
         return Ok(());
     }
     connect(store, known, store::Remote { location: location.clone(), revision: None, synced: None })
+}
+
+/// Keeps the file at `location`, at `revision`, as the database's in its
+/// service: both are `bytes` now.
+fn connect_equal(store: &Store, known: &Known, location: Location, revision: String, bytes: &[u8]) -> Result<(), SyncError> {
+    connect(store, known, store::Remote { location, revision: Some(revision), synced: Some(hash_hex(bytes)) })
 }
 
 /// Keeps `remote` as the database's file in its service.
@@ -450,12 +495,6 @@ fn identity(session: &Session) -> Result<Identity, SyncError> {
 
 fn is_same(session: &Session, theirs: &Database) -> Result<bool, SyncError> {
     Ok(identity(session)?.is_same(&Identity::of(theirs)))
-}
-
-/// This device's side of a question, but for its file.
-fn side(session: &Session) -> Result<Side, SyncError> {
-    let (entries, changed) = session.read(Vault::size_and_age).map_err(failed)?;
-    Ok(Side { name: String::new(), bytes: 0, entries: Some(entries), changed })
 }
 
 #[cfg(test)]
@@ -651,7 +690,7 @@ mod tests {
         let theirs = s.put_other("base.kdbx", "test");
         s.device.edit_here("Mail", "changed here");
         let met = other_database(s.join().unwrap());
-        assert_eq!((met.theirs.name.as_str(), met.theirs.bytes, met.theirs.entries.is_some()), ("base.kdbx", theirs.len(), true));
+        assert_eq!((met.theirs.name.as_str(), met.theirs.size, met.theirs.entries.is_some()), ("base.kdbx", theirs.len(), true));
         assert!(met.is_open() && met.ours_is_older().is_some());
         assert_eq!(s.sync().in_step(), 1);
         assert_eq!(fs::read(s.file()).unwrap(), theirs);
@@ -735,7 +774,13 @@ mod tests {
         rewrite(&s.file(), key(), key(), |db| title(db, "Written meanwhile"));
         let theirs = fs::read(s.file()).unwrap();
         assert!(s.answer(met, Answer::KeepOurs).is_err());
-        assert_eq!(fs::read(s.file()).unwrap(), theirs);
+        for say in [Answer::Merge, Answer::UseTheirs] {
+            let met = other_database(s.join().unwrap());
+            rewrite(&s.file(), key(), key(), |db| title(db, "And again"));
+            assert!(s.answer(met, say).is_err());
+        }
+        assert_ne!(fs::read(s.file()).unwrap(), theirs);
+        assert!(s.has("Mail") && !s.has("Theirs"));
         assert_eq!(s.services(), 1);
     }
 
@@ -784,22 +829,25 @@ mod tests {
     fn a_file_of_another_name_is_merged_and_can_be_deleted() {
         let s = two();
         s.put_same("Old.kdbx", key(), |db| title(db, "In the old file"));
-        let left = joined(s.choose("Old.kdbx").unwrap()).left.unwrap();
+        let left = joined(s.choose("Old.kdbx").unwrap()).leftover.unwrap();
         s.assert_settled();
         assert!(s.has("In the old file"));
         assert_eq!(s.services(), 2, "under the sync name, not the chosen one");
         assert!(s.there.join("Old.kdbx").exists(), "left unless told to delete it");
-        delete(&left).unwrap();
+        delete(&s.device.store, &left).unwrap();
         assert!(!s.there.join("Old.kdbx").exists() && s.file().exists());
     }
 
     #[test]
-    fn a_chosen_file_that_changed_is_not_deleted() {
+    fn a_chosen_file_stays_until_the_database_is_sent_and_when_it_changed() {
         let s = two();
-        s.put_same("Old.kdbx", key(), |_| {});
-        let left = joined(s.choose("Old.kdbx").unwrap()).left.unwrap();
+        s.put_same("base.kdbx", key(), |_| {});
+        s.put_same("Old.kdbx", key(), |db| title(db, "In the old file"));
+        let left = joined(s.choose("Old.kdbx").unwrap()).leftover.unwrap();
+        assert!(delete(&s.device.store, &left).is_err(), "what it had is only here yet");
+        s.assert_settled();
         rewrite(&s.there.join("Old.kdbx"), key(), key(), |db| title(db, "Later"));
-        assert!(delete(&left).is_err());
+        assert!(delete(&s.device.store, &left).is_err());
         assert!(s.there.join("Old.kdbx").exists());
     }
 
@@ -839,6 +887,73 @@ mod tests {
         joined(s.choose("Old.kdbx").unwrap());
         s.assert_settled();
         assert!(s.has("In the old file") && s.has("Theirs"));
+    }
+
+    #[test]
+    fn what_the_file_of_the_sync_name_had_is_kept_before_the_chosen_one_replaces_it() {
+        let s = two();
+        s.put_same("base.kdbx", key(), |db| title(db, "Only there"));
+        s.put_other("Old.kdbx", "test");
+        let kept = s.answer(other_database(s.choose("Old.kdbx").unwrap()), Answer::UseTheirs).unwrap().kept.unwrap();
+        s.assert_settled();
+        assert!(s.has("Theirs"));
+        let old = Vault::open(&kept, Some("test"), None).unwrap();
+        assert!(old.listing().entries.iter().any(|e| e.title == "Only there"));
+    }
+
+    #[test]
+    fn a_key_not_given_never_moves_the_database_onto_it() {
+        // An old copy, on the key the database was moved off.
+        let s = two();
+        s.put_same("base.kdbx", key(), |db| title(db, "Added there"));
+        s.device.session.with_mut(|v| v.change_key((Some("test"), None), Some("theirs"), None)).unwrap();
+        joined(s.join().unwrap());
+        s.assert_settled();
+        assert!(s.device.uses_key("theirs"));
+        fn later(db: &mut Database) {
+            db.meta.master_key_changed = Some(keepass::db::Times::now() + chrono::Duration::days(1));
+        }
+        rewrite(&s.file(), new_key(), key(), later);
+        assert!(s.sync().other_key());
+        assert!(s.device.uses_key("theirs"));
+        // The key of another database merged into this one.
+        let s = two();
+        s.put_other("base.kdbx", "theirs");
+        s.answer(other_database(s.with_key(other_key(s.join().unwrap()), new_key())), Answer::Merge).unwrap();
+        s.assert_settled();
+        rewrite(&s.file(), key(), new_key(), later);
+        assert!(s.sync().other_key());
+        assert!(s.device.uses_key("test"));
+    }
+
+    #[test]
+    fn linking_another_database_by_hand_is_agreed_to_once() {
+        use crate::sync::{link as link_by_hand, LinkChoice};
+        let s = two();
+        let theirs = s.put_other("base.kdbx", "test");
+        let (store, session) = (&s.device.store, &s.device.session);
+        let remote = Location::Folder { path: s.file() };
+        let ours = fs::read(s.working()).unwrap();
+        s.sync(); // the ids are kept
+        let since = snapshot(session).unwrap();
+        assert!(sync::choose_again(store, remote.clone(), Some(&since)).is_err(), "picked by mistake");
+        link_by_hand(store, &s.working(), remote, Some(LinkChoice::UseRemote), Some(&since)).unwrap();
+        assert!(matches!(s.sync().services()[0].result, Ok(Outcome::Downloaded(_))));
+        assert_eq!(fs::read(s.working()).unwrap(), theirs);
+        // The one given up, put back there, is asked about.
+        fs::write(s.file(), &ours).unwrap();
+        assert_eq!(s.sync().services()[0].result, Err(SyncError::OtherDatabase));
+    }
+
+    #[test]
+    fn a_file_met_is_answered_for_the_database_that_met_it() {
+        let s = two();
+        s.put_other("base.kdbx", "test");
+        let met = other_database(s.join().unwrap());
+        s.device.store.update(|st| {
+            st.select(s.there.join("other.kdbx"));
+        }).unwrap();
+        assert!(s.answer(met, Answer::KeepOurs).is_err());
     }
 
     #[test]
@@ -890,7 +1005,8 @@ mod tests {
         assert_eq!(named(files(&["Base.kdbx", "base.kdbx", "work.kdbx"]), "base.kdbx"), files(&["base.kdbx"]));
         assert_eq!(named(files(&["BASE.kdbx", "work.kdbx"]), "base.kdbx"), files(&["BASE.kdbx"]));
         // Google Drive allows two of one name.
-        assert_eq!(named(files(&["base.kdbx", "base.kdbx"]), "base.kdbx").len(), 2);
+        let two = files(&["base.kdbx", "base.kdbx"]);
+        assert_eq!(only_one(two.clone(), "base.kdbx"), Err(two));
     }
 
     #[test]

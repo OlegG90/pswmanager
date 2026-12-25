@@ -22,7 +22,7 @@ impl Identity {
     pub fn of(db: &Database) -> Identity {
         let mut merged: Vec<String> = db.meta.custom_data.keys().filter_map(|name| name.strip_prefix(MERGED)).map(str::to_string).collect();
         merged.sort();
-        Identity { own: text(db), merged }
+        Identity { own: root_id(db), merged }
     }
 
     /// The id it has now.
@@ -46,14 +46,14 @@ impl Identity {
     }
 }
 
-fn text(db: &Database) -> String {
+fn root_id(db: &Database) -> String {
     db.root().id().uuid().simple().to_string()
 }
 
 /// Records in `db` that `other`, a database under another id, was merged into it.
 pub(crate) fn record(db: &mut Database, other: &Database) {
-    let id = text(other);
-    if id != text(db) {
+    let id = root_id(other);
+    if id != root_id(db) {
         let there = CustomDataItem { value: Some(CustomDataValue::String("1".into())), last_modification_time: None };
         db.meta.custom_data.entry(format!("{MERGED}{id}")).or_insert(there);
     }

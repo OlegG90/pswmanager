@@ -1139,7 +1139,8 @@ question a row asks is answered, nothing is written to that service; the others 
   costs one more question, never data.
 - **Two databases merged** are on this device's key and encryption, and the root group UUID of the service's file
   stays. When that file was on another key, the key counts as changed at the merge, so a device that has that
-  database asks for the key and takes it.
+  database asks for the key and takes it. The key of that file only opens it until it is written again: a file on it
+  never moves this database onto it, unless the person gives the key again.
 - This is checked before every download and merge, not only when joining: a file that another device replaced
   with another database is asked about here too, never taken silently. While the database is locked, the UUIDs it
   had when last unlocked (*State*) tell another database from this one on a new key.
