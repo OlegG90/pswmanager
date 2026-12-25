@@ -590,8 +590,9 @@ differ (*Stop syncing*, *Sync with Dropbox…* and the others, syncing by hand).
 
 ## State
 
-- One JSON file in the app's private storage: settings, the database (its file's URI, key file URI, sync —
-  the remote file and the sync state — and its name and description as last unlocked). Never the master
+- One JSON file in the app's private storage: settings, the services, the database (its file's URI, key file URI,
+  sync — its remote files, the sync state and the sync name — and its name and description as last unlocked), as in
+  `spec.md` *State*. Never the master
   password, a token or any secret.
 - The encrypted tokens, the encrypted key for biometric unlock and the icon cache are beside it, in the
   app's private storage.

@@ -208,7 +208,7 @@ fn store_optional(id: &str) -> bool {
 
 /// The stores the databases here sync with, by id.
 fn stores_in_use(store: &Store) -> HashSet<&'static str> {
-    store.read(|s| s.databases.iter().filter_map(|d| d.remote.as_ref()).map(|r| r.location.kind()).collect())
+    store.read(|s| s.databases.iter().flat_map(|d| d.remotes()).map(|r| r.location.kind()).collect())
 }
 
 /// Refuses a new `disabledModules` value (`turned_off`) that turns off a
@@ -363,14 +363,11 @@ mod tests {
         let refused = Settings::of(&store).set("disabledModules", serde_json::json!(["stores:folder"])).unwrap_err();
         assert_eq!(refused, "Folder cannot be turned off");
         // A database here syncs with Dropbox: Dropbox stays on till it stops syncing there.
-        store.update(|s| s.databases.push(crate::store::Known {
-            file: dir.path().join("base.kdbx"),
-            key_file: None,
-            remote: Some(crate::store::Remote { location: Location::Dropbox { path: "/base.kdbx".into() }, revision: None, synced: None }),
-            name: None,
-            description: None,
-            backup: None,
-        })).unwrap();
+        store.update(|s| s.databases.push(crate::store::Known::new(
+            dir.path().join("base.kdbx"),
+            None,
+            Some(crate::store::Remote { location: Location::Dropbox { path: "/base.kdbx".into() }, revision: None, synced: None }),
+        ))).unwrap();
         assert!(stores(&store).contains(&("dropbox".into(), true, true)));
         let refused = Settings::of(&store).set("disabledModules", serde_json::json!(["stores:dropbox"])).unwrap_err();
         assert_eq!(refused, "A database here syncs with Dropbox: stop syncing it there first");

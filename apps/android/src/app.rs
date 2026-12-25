@@ -208,8 +208,8 @@ pub fn status_of(store: &Store, session: &Session) -> Status {
         s.current().map(|k| Database {
             title: k.title(),
             description: k.description.clone().unwrap_or_default(),
-            synced_with: k.remote.as_ref().map(|r| r.location.describe()),
-            cloud: k.remote.as_ref().and_then(|r| r.location.cloud()),
+            synced_with: k.remote().map(|r| r.location.describe()),
+            cloud: k.remote().and_then(|r| r.location.cloud()),
             // Read from the same state: not inside this read, which holds it.
             copy_folder: None,
             key_file: None,
