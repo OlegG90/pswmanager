@@ -943,7 +943,9 @@ working copy has changed since that sync.
 - **Merge** follows KeePass's rules: entries and groups are matched by UUID; for each, the version with the
   newer `LastModificationTime` wins and the other goes into its history (histories are joined); moves
   follow `LocationChanged`; an entry deleted on one side (`DeletedObjects`, or moved to the recycle bin)
-  stays deleted unless the other side changed it later; new entries from both sides are kept. An entry
+  stays deleted unless the other side changed it later; new entries from both sides are kept. A move to the
+  bin is carried over also into a copy with its bin turned off: the entry goes to the bin there (created if
+  missing), which stays turned off. An entry
   taken from the other side keeps its own times, not the merge's: a new one all of them, a newer one its
   `LastModificationTime`, a moved one its `LocationChanged` (one a later edit brings back from the recycle
   bin: that edit's time). Stamped with the merge's time, it would win over an edit made elsewhere before
