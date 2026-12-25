@@ -7,7 +7,7 @@ use crate::sync_driver::{Driver, Host};
 use crate::Session;
 use pswm_core::dbfile::OpenError;
 use pswm_core::store::Store;
-use pswm_core::sync::{sync, Outcome, SyncError};
+use pswm_core::sync_all::{sync_all, Pass};
 // The sync itself, for the rest of the app beside the driver here.
 pub use pswm_core::sync::{attach, ensure_working_copy, has_pending, is_pending, keep_as_local, link, start, LinkChoice};
 pub use crate::sync_driver::Status;
@@ -37,20 +37,16 @@ impl Host for App<'_> {
         Instant::now()
     }
 
-    fn sync(&self) -> Result<Outcome, SyncError> {
-        let store = self.0.state::<Store>();
-        let Some(location) = store.read(|s| s.remote().map(|r| r.location.clone())) else {
-            return Ok(Outcome::UpToDate);
-        };
-        let outcome = sync(location.open().as_ref(), &store, &self.0.state::<Session>())?;
-        if let Outcome::Downloaded(changed) | Outcome::Merged(changed) = &outcome {
-            crate::databases::show_changes(self.0, changed.clone());
+    fn sync(&self) -> Pass {
+        let pass = sync_all(&self.0.state::<Store>(), &self.0.state::<Session>());
+        if let Some(changed) = pass.taken() {
+            crate::databases::show_changes(self.0, changed.to_vec());
         }
-        Ok(outcome)
+        pass
     }
 
-    fn describe(&self, result: &Result<Outcome, SyncError>) -> (String, bool) {
-        pswm_core::sync::describe(&self.0.state::<Store>(), result)
+    fn describe(&self, pass: &Pass) -> (String, bool) {
+        pass.describe(&self.0.state::<Store>())
     }
 
     fn show(&self, status: &Status) {
@@ -110,12 +106,15 @@ pub fn start_clock(app: AppHandle) {
 
 /// Quits once the last changes went up, waiting a little at most. The wait
 /// is off the main thread: the sync reports to the tray, which runs there.
+/// The upload does not wait for a sync that runs, which one service that does
+/// not answer could hold up.
 pub fn quit_after_upload(app: &AppHandle) {
-    request(app);
+    let uploading = app.clone();
+    let upload = std::thread::spawn(move || sync_all(&uploading.state::<Store>(), &Session::default()));
     let app = app.clone();
     std::thread::spawn(move || {
         let until = Instant::now() + QUIT_WAIT;
-        while Instant::now() < until && is_running(&app) {
+        while Instant::now() < until && (is_running(&app) || !upload.is_finished()) {
             std::thread::sleep(Duration::from_millis(100));
         }
         app.exit(0);

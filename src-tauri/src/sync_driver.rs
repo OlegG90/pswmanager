@@ -6,7 +6,8 @@
 //! it without Tauri. The app's side is `sync`.
 
 use pswm_core::dbfile::OpenError;
-use pswm_core::sync::{Outcome, SyncError};
+use pswm_core::sync::SyncError;
+use pswm_core::sync_all::Pass;
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -35,10 +36,11 @@ pub trait Host {
     /// How often the remote file is checked while unlocked, if at all.
     fn check_every(&self) -> Option<Duration>;
     fn now(&self) -> Instant;
-    /// One sync of the current database; the window is told what it changed.
-    fn sync(&self) -> Result<Outcome, SyncError>;
-    /// What the status says of a sync's `result`, and whether it is a problem.
-    fn describe(&self, result: &Result<Outcome, SyncError>) -> (String, bool);
+    /// One sync of the current database with its services; the window is told
+    /// what it changed.
+    fn sync(&self) -> Pass;
+    /// What the status says of a sync, and whether it is a problem.
+    fn describe(&self, pass: &Pass) -> (String, bool);
     /// Shows `status` in the window and the tray.
     fn show(&self, status: &Status);
     /// Whether the remote file is on a key this device does not know.
@@ -93,13 +95,13 @@ impl Driver {
         while self.pass(host, true).1 {}
     }
 
-    /// One sync, its status shown. Returns its result and whether another was
+    /// One sync, its status shown. Returns what it did and whether another was
     /// asked for meantime; with `go_on` the caller runs that one next (it keeps
     /// the sync marked running), otherwise the sync is over.
-    fn pass(&self, host: &impl Host, go_on: bool) -> (Result<Outcome, SyncError>, bool) {
+    fn pass(&self, host: &impl Host, go_on: bool) -> (Pass, bool) {
         self.set_status(host, |s| s.busy = true);
-        let result = host.sync();
-        let (text, problem) = host.describe(&result);
+        let pass = host.sync();
+        let (text, problem) = host.describe(&pass);
         let now = host.now();
         let again = self.flags(|f| {
             f.last_run = Some(now);
@@ -110,15 +112,16 @@ impl Driver {
         self.set_status(host, |s| *s = Status { busy, text, problem, ..Status::default() }); // `remote` is filled in when it is shown
         // After the last pass of a run: the remote file on a key this device does not know.
         if !busy {
-            host.remote_key_needed(matches!(result, Err(SyncError::OtherKey)));
+            host.remote_key_needed(pass.other_key());
         }
-        (result, again)
+        (pass, again)
     }
 
     /// Syncs now, in the calling thread, for a change that needs the remote file
     /// in step first (a new key: after it, a remote file changed on another device
     /// no longer opens). Nothing to do for a local file; refused while a sync runs.
-    /// A remote file on a key this device does not know is [OpenError::OtherKey].
+    /// A remote file on a key this device does not know is [OpenError::OtherKey];
+    /// a service out of reach while another synced does not stop it.
     pub fn sync_first(&self, host: &impl Host) -> Result<(), OpenError> {
         if !host.synced() {
             return Ok(());
@@ -126,14 +129,14 @@ impl Driver {
         if !self.flags(|f| !std::mem::replace(&mut f.running, true)) {
             return Err("A sync is running; try again in a moment".into());
         }
-        let (result, again) = self.pass(host, false);
+        let (pass, again) = self.pass(host, false);
         if again {
             self.request(host);
         }
-        match result {
-            Ok(_) => Ok(()),
-            Err(SyncError::OtherKey) => Err(OpenError::other_key()),
-            Err(SyncError::Offline(message) | SyncError::SignIn(message) | SyncError::Failed(message)) => Err(message.into()),
+        match pass.refused() {
+            None => Ok(()),
+            Some(SyncError::OtherKey) => Err(OpenError::other_key()),
+            Some(SyncError::Offline(message) | SyncError::SignIn(message) | SyncError::Failed(message)) => Err(message.clone().into()),
         }
     }
 
@@ -187,6 +190,8 @@ impl Driver {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pswm_core::remote::Location;
+    use pswm_core::sync::Outcome;
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
 
@@ -271,15 +276,18 @@ mod tests {
             self.now.get()
         }
 
-        fn sync(&self) -> Result<Outcome, SyncError> {
+        fn sync(&self) -> Pass {
             self.syncs.set(self.syncs.get() + 1);
             for _ in 0..self.asks_while_syncing.replace(0) {
                 self.driver.request(self);
             }
-            self.results.borrow_mut().pop_front().unwrap_or(Ok(Outcome::UpToDate))
+            let mut pass = Pass::over([Location::Dropbox { path: "/base.kdbx".into() }]);
+            pass.keep(0, self.results.borrow_mut().pop_front().unwrap_or(Ok(Outcome::UpToDate)));
+            pass
         }
 
-        fn describe(&self, result: &Result<Outcome, SyncError>) -> (String, bool) {
+        fn describe(&self, pass: &Pass) -> (String, bool) {
+            let result = &pass.shown().unwrap().result;
             (format!("{result:?}"), result.is_err())
         }
 

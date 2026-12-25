@@ -81,7 +81,7 @@ async function linkWith(target: SyncTarget): Promise<boolean> {
   const choice = await choose('This database and the remote file differ. What should happen?', [
     'Merge both (as KeePass does; needs the database unlocked)',
     'Use the remote file (this one is kept as .kdbx.bak)',
-    'Keep this file (the remote one is kept as .remote.bak)',
+    'Keep this file (a copy of the remote one is kept beside it)',
   ])
   if (choice === null) return false
   return api.linkDatabase(target, (['merge', 'useRemote', 'keepLocal'] as const)[choice])

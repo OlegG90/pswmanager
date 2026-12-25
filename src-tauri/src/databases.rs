@@ -299,6 +299,7 @@ pub fn enter_other_key(app: AppHandle, password: String, key_file: Option<String
     let key_file = key_file.map(PathBuf::from);
     let given = vault::key(non_empty(&password), key_file.as_deref())?;
     let session = app.state::<Session>();
+    let had_key = session.read(|v| v.uses_key(&given))??;
     session.with_mut(|v| v.remember_key(given.clone()))?;
     // A remote file the sync refused is read again, with this key too.
     pswm_core::sync::check_again(&app.state::<Store>());
@@ -313,7 +314,11 @@ pub fn enter_other_key(app: AppHandle, password: String, key_file: Option<String
         }
         sync::sync_first(&app)
     };
-    if let Err(e) = read_again() {
+    let read = read_again();
+    let key_taken = session.read(|v| v.uses_key(&given))??;
+    // Once the database took the key, a service that is out of reach or on yet
+    // another key is the sync's to report.
+    if let Some(e) = read.err().filter(|_| had_key || !key_taken) {
         // A key that opened nothing is not kept.
         session.with_mut(|v| v.forget_key(&given))?;
         return Err(match e {
@@ -322,7 +327,6 @@ pub fn enter_other_key(app: AppHandle, password: String, key_file: Option<String
         });
     }
     need_key(&app, |k| k.local = false); // the remote file's is the sync's
-    let key_taken = session.read(|v| v.uses_key(&given))??;
     if let Some(file) = current_file(&app.state()).filter(|_| key_taken) {
         hello::forget(&file);
     }

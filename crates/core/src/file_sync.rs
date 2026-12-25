@@ -3,11 +3,11 @@
 //! between the working copy and the remote file from what it remembers of the
 //! last sync, and the KeePass merge is the app's hook.
 
-use crate::dbfile::{hash_hex, sibling, KeyChange, OpenError, Snapshot, REMOTE_BAK};
+use crate::dbfile::{hash_hex, remote_bak, sibling, KeyChange, OpenError, Snapshot};
 use crate::remote::{revision_of, FileStore, Location, Remote};
 use crate::session::Session;
 use crate::store::{self, Store};
-use crate::sync::{cannot_open, synced, Outcome, SyncError};
+use crate::sync::{cannot_open, Outcome, SyncError};
 use crate::syncs::OTHER_KEY;
 use crate::vault::Tie;
 use keepass::Database;
@@ -106,24 +106,30 @@ pub(crate) fn check_again(store: &Store) {
     }
 }
 
-/// Syncs the working copy with the remote file `file` ([crate::sync::sync]).
-/// `remote` is the same file as the app reaches it, for the revision the
-/// sync state keeps.
-pub(crate) fn sync(file: &FileStore, remote: &dyn Remote, store: &Store, session: &Session) -> Result<Outcome, SyncError> {
-    let (working, state) = synced(store).ok_or_else(|| SyncError::Failed("The database is not synced".into()))?;
+/// The sync state of the database at `working` with its file at `location`.
+fn state_of(store: &Store, working: &Path, location: &Location) -> Option<store::Remote> {
+    store.read(|s| s.databases.iter().find(|d| d.file == working)?.syncing().iter().find(|r| r.location == *location).cloned())
+}
+
+/// Syncs the working copy with its remote file at `location`
+/// ([crate::sync::sync_one]): `file` in SyncKit's store, and `remote` as the
+/// app reaches it, for the revision the sync state keeps.
+pub(crate) fn sync(file: &FileStore, remote: &dyn Remote, store: &Store, session: &Session, working: &Path, location: &Location) -> Result<Outcome, SyncError> {
+    let state = state_of(store, working, location).ok_or_else(|| SyncError::Failed("The database is not synced".into()))?;
+    let remote_bak = sibling(working, &remote_bak(&store.read(|s| s.copy_tag(location))));
     let engine = engine(store.dir())?;
-    let dataset = dataset(&working, &state.location);
+    let dataset = dataset(working, location);
     if !session.is_unlocked() && waiting().lock().unwrap().contains(&dataset) {
         return Ok(Outcome::WaitingForUnlock);
     }
     let mut taken = None;
     for _ in 0..ATTEMPTS {
-        let hooks = Hooks::new(&working, session);
+        let hooks = Hooks::new(working, &remote_bak, session);
         let pass = match engine.sync_file(&dataset, file.store.as_ref(), &file.path, &hooks) {
             // Not linked yet in SyncKit (just linked, or linked before the
             // app synced through it), or the remote file is gone.
             Ok(unlinked @ (Synced::Differs | Synced::Missing)) => {
-                engine.link_file(&dataset, file.store.as_ref(), &file.path, &hooks, link_choice(&unlinked, &working, &state, remote))
+                engine.link_file(&dataset, file.store.as_ref(), &file.path, &hooks, link_choice(&unlinked, working, &state, remote))
             }
             other => other,
         };
@@ -145,7 +151,7 @@ pub(crate) fn sync(file: &FileStore, remote: &dyn Remote, store: &Store, session
             Ok(Synced::Differs | Synced::Missing) => return Err(SyncError::Failed("The remote file could not be linked".into())),
             Err(e) => return Err(e),
         };
-        keep_state(store, &working, remote, &outcome, hooks.in_step.take())?;
+        keep_state(store, working, location, remote, &outcome, hooks.in_step.take())?;
         return Ok(outcome);
     }
     Err(SyncError::Failed("The working copy keeps changing; try again in a moment".into()))
@@ -189,15 +195,15 @@ fn link_choice(unlinked: &Synced, working: &Path, state: &store::Remote, remote:
 /// equal: the working copy's version (`in_step`), and the store's revision
 /// when the remote file changed, which unlocking with another key compares
 /// ([crate::sync::take_remote_with_key]).
-fn keep_state(store: &Store, working: &Path, remote: &dyn Remote, outcome: &Outcome, in_step: Option<String>) -> Result<(), SyncError> {
+fn keep_state(store: &Store, working: &Path, location: &Location, remote: &dyn Remote, outcome: &Outcome, in_step: Option<String>) -> Result<(), SyncError> {
     let Some(synced) = in_step else { return Ok(()) };
-    let before = store.read(|s| s.databases.iter().find(|d| d.file == working).and_then(|d| d.remote().cloned()));
+    let before = state_of(store, working, location);
     let unchanged = *outcome == Outcome::UpToDate && before.as_ref().is_some_and(|r| r.revision.is_some() && r.synced.as_ref() == Some(&synced));
     if unchanged {
         return Ok(());
     }
     let revision = remote.revision().ok().flatten();
-    crate::sync::update(store, working, |r| {
+    crate::sync::update(store, working, location, |r| {
         r.synced = Some(synced);
         if revision.is_some() {
             r.revision = revision;
@@ -219,6 +225,8 @@ struct Read {
 /// copy's SHA-256, as the sync state keeps it.
 struct Hooks<'a> {
     working: &'a Path,
+    /// Where the remote file an upload replaces is kept.
+    remote_bak: &'a Path,
     session: &'a Session,
     read: RefCell<Option<Read>>,
     /// What taking the remote file did, with the entries that differ.
@@ -232,8 +240,8 @@ struct Hooks<'a> {
 }
 
 impl<'a> Hooks<'a> {
-    fn new(working: &'a Path, session: &'a Session) -> Self {
-        Hooks { working, session, read: RefCell::default(), taken: RefCell::default(), problem: RefCell::default(), in_step: RefCell::default() }
+    fn new(working: &'a Path, remote_bak: &'a Path, session: &'a Session) -> Self {
+        Hooks { working, remote_bak, session, read: RefCell::default(), taken: RefCell::default(), problem: RefCell::default(), in_step: RefCell::default() }
     }
 
     /// Stops the pass with `problem`, which [sync] gives.
@@ -297,7 +305,7 @@ impl<'a> Hooks<'a> {
 
     /// Keeps the remote file an upload replaces, in case the merge got it wrong.
     fn keep_remote(&self, raw: &[u8]) -> Result<(), String> {
-        fs::write(sibling(self.working, REMOTE_BAK), raw).map_err(|e| self.fail(SyncError::Failed(format!("Cannot keep the remote copy: {e}"))))
+        fs::write(self.remote_bak, raw).map_err(|e| self.fail(SyncError::Failed(format!("Cannot keep the remote copy: {e}"))))
     }
 
     /// The remote file `verify` read, if `raw` is that file.

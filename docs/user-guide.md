@@ -249,7 +249,7 @@ network folder.
   the entry's history, so nothing is lost.
 - **Stop syncing** keeps the database as a plain file on this PC; the file in the store is left alone.
 
-The app also keeps a `.bak` copy of the file beside it before each save, and a `.remote.bak` before each
+The app also keeps a `.bak` copy of the file beside it before each save, and a copy of the remote file (`.dropbox.remote.bak`, `.folder.remote.bak`…) before each
 merge.
 
 ## 12. Tools

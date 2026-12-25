@@ -260,8 +260,8 @@ async fn forget_database(app: AppHandle) -> Result<Status, String> {
         session.set(None);
         if let Some(current) = store.read(|s| s.current().cloned()) {
             store.update(|s| s.remove(&current.file)).map_err(|e| format!("Cannot save the change: {e}"))?;
-            for suffix in ["", pswm_core::dbfile::BAK, pswm_core::dbfile::REMOTE_BAK] {
-                let _ = std::fs::remove_file(pswm_core::dbfile::sibling(&current.file, suffix));
+            for suffix in pswm_core::dbfile::with_kept(&current.file) {
+                let _ = std::fs::remove_file(pswm_core::dbfile::sibling(&current.file, &suffix));
             }
             // Every store: one whose syncing was stopped is signed in still.
             for cloud in [Cloud::Dropbox, Cloud::OneDrive, Cloud::Google, Cloud::WebDav] {

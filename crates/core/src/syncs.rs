@@ -6,7 +6,7 @@
 
 use crate::session::Session;
 use crate::store::Store;
-use crate::sync::{self, Outcome, SyncError};
+use crate::sync_all::{sync_all, Pass};
 use serde::Serialize;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Mutex;
@@ -27,19 +27,23 @@ pub struct Report {
     /// The remote file opens with a key this phone does not know: another
     /// device changed it, and the page offers to enter it.
     pub other_key: bool,
+    /// A change that needs the services in step first cannot go on ([Pass::refused]).
+    #[serde(skip)]
+    pub refused: bool,
 }
 
 impl Report {
-    /// What `result` did.
-    pub fn of(store: &Store, result: &Result<Outcome, SyncError>) -> Report {
-        let (text, problem) = sync::describe(store, result);
+    /// What `pass` did.
+    pub fn of(store: &Store, pass: &Pass) -> Report {
+        let (text, problem) = pass.describe(store);
         Report {
             text,
             problem,
-            changed: matches!(result, Ok(Outcome::Downloaded(c) | Outcome::Merged(c)) if !c.is_empty()),
-            sign_in: matches!(result, Err(SyncError::SignIn(_))),
+            changed: pass.taken().is_some_and(|c| !c.is_empty()),
+            sign_in: pass.sign_in(),
             copy_problem: None,
-            other_key: matches!(result, Err(SyncError::OtherKey)),
+            other_key: pass.other_key(),
+            refused: pass.refused().is_some(),
         }
     }
 
@@ -102,7 +106,7 @@ impl Syncs {
     }
 
     /// Runs `once` (the sync [Syncs::begin] let start) until none was asked
-    /// for meanwhile; whether the last one is settled ([sync::settled]). A
+    /// for meanwhile; whether the last one is settled ([Pass::settled]). A
     /// sync that panics does not stop the ones after it, and is not settled.
     pub fn drain(&self, mut once: impl FnMut() -> bool) -> bool {
         loop {
@@ -142,13 +146,15 @@ impl Syncs {
 
     /// Syncs now with `once`, waiting for it: before a change the remote file
     /// must be in step with (a new key: after it, the remote file, still on
-    /// the old key, opens no more). Refused while a sync runs, and when it
-    /// does not settle; `sync_after` as [Syncs::while_not_syncing].
+    /// the old key, opens no more). Refused while a sync runs, and when the
+    /// sync does not allow it ([Pass::refused]); `sync_after` as
+    /// [Syncs::while_not_syncing].
     pub fn first(&self, once: impl FnOnce() -> bool, sync_after: impl FnOnce()) -> Result<(), String> {
         let settled = self.while_not_syncing(|| Ok(once()), sync_after)?;
         match self.last() {
             Some(last) if last.other_key => Err(OTHER_KEY.into()),
-            _ if settled => Ok(()),
+            Some(last) if !last.refused => Ok(()),
+            None if settled => Ok(()),
             last => Err(format!("The database could not sync first ({})", last.map(|s| s.text).unwrap_or_default())),
         }
     }
@@ -158,16 +164,16 @@ impl Syncs {
     /// merge waits for the next unlock); `write_copy` then writes the visible
     /// copy and says why it could not. The sync's report, kept as the last
     /// one (none when the database syncs with nothing), and whether it is
-    /// settled ([sync::settled]).
+    /// settled ([Pass::settled]).
     pub fn once(&self, store: &Store, session: &Session, write_copy: impl FnOnce() -> Option<String>) -> (Option<Report>, bool) {
-        let Some(location) = store.read(|s| s.remote().map(|r| r.location.clone())) else {
+        let pass = sync_all(store, session);
+        if pass.services().is_empty() {
             self.ended();
             return (None, true);
-        };
-        let result = sync::sync(location.open().as_ref(), store, session);
-        let report = self.keep(Report::of(store, &result).with_copy_problem(write_copy()));
+        }
+        let report = self.keep(Report::of(store, &pass).with_copy_problem(write_copy()));
         self.ended();
-        (Some(report), sync::settled(&result))
+        (Some(report), pass.settled())
     }
 
     fn ended(&self) {
@@ -201,6 +207,8 @@ impl Syncs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::remote::Location;
+    use crate::sync::{Outcome, SyncError};
     use std::cell::Cell;
     use std::sync::Arc;
 
@@ -223,7 +231,7 @@ mod tests {
     }
 
     fn report(other_key: bool) -> Report {
-        Report { text: "Offline".into(), problem: true, changed: false, sign_in: false, copy_problem: None, other_key }
+        Report { text: "Offline".into(), problem: true, changed: false, sign_in: false, copy_problem: None, other_key, refused: true }
     }
 
     #[test]
@@ -314,20 +322,27 @@ mod tests {
         assert!(!syncs.is_running());
     }
 
+    /// A pass that did this in the one service there is.
+    fn pass(result: Result<Outcome, SyncError>) -> Pass {
+        let mut pass = Pass::over([Location::Dropbox { path: "/base.kdbx".into() }]);
+        pass.keep(0, result);
+        pass
+    }
+
     #[test]
     fn the_report_says_what_the_sync_did() {
         let (_dir, store) = store();
-        let merged = Report::of(&store, &Ok(Outcome::Merged(vec!["Mail".into()])));
+        let merged = Report::of(&store, &pass(Ok(Outcome::Merged(vec!["Mail".into()]))));
         assert!(merged.changed && !merged.problem && !merged.sign_in && !merged.other_key);
-        assert!(!Report::of(&store, &Ok(Outcome::Downloaded(Vec::new()))).changed);
-        assert!(!Report::of(&store, &Ok(Outcome::Uploaded)).problem);
-        let copy = Report::of(&store, &Ok(Outcome::UpToDate)).with_copy_problem(Some("No folder".into()));
+        assert!(!Report::of(&store, &pass(Ok(Outcome::Downloaded(Vec::new())))).changed);
+        assert!(!Report::of(&store, &pass(Ok(Outcome::Uploaded))).problem);
+        let copy = Report::of(&store, &pass(Ok(Outcome::UpToDate))).with_copy_problem(Some("No folder".into()));
         assert!(copy.problem);
         assert_eq!(copy.copy_problem.as_deref(), Some("No folder"));
-        let sign_in = Report::of(&store, &Err(SyncError::SignIn("Sign in to Dropbox again".into())));
+        let sign_in = Report::of(&store, &pass(Err(SyncError::SignIn("Sign in to Dropbox again".into()))));
         assert!(sign_in.sign_in && sign_in.problem);
         assert_eq!(sign_in.text, "Sign in to Dropbox again");
-        assert!(Report::of(&store, &Err(SyncError::OtherKey)).other_key);
+        assert!(Report::of(&store, &pass(Err(SyncError::OtherKey))).other_key);
     }
 
     #[test]
