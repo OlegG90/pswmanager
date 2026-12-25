@@ -491,6 +491,9 @@ mod tests {
         change_files(&mut again, &mail, vec![FileChange::Remove { name: "renamed.txt".into() }, FileChange::Add { name: "renamed.txt".into(), content: replaced }]);
         let last = Vault::open(&dir.path().join("sic2kdbx.kdbx"), Some("test"), None).unwrap();
         assert_eq!(last.attachment(&mail, None, "renamed.txt").unwrap().as_slice(), b"replaced");
+        // The versions before keep theirs, under the names they had.
+        assert_eq!(last.attachment(&mail, Some(0), "renamed.txt").unwrap().as_slice(), b"attached later");
+        assert_eq!(last.attachment(&mail, Some(1), "later.txt").unwrap().as_slice(), b"attached later");
         assert_eq!(last.attachment(&id, None, "new.txt").unwrap().as_slice(), b"new");
     }
 
