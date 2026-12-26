@@ -970,6 +970,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_damaged_kdbx_3_file_is_not_written_over_there_or_here() {
+        use crate::dbfile::tests::{damaged, kdbx31};
+        let s = setup();
+        let broken = damaged(kdbx31(uuid::Uuid::from_u128(1), "test"));
+        fs::write(&s.remote.path, &broken).unwrap();
+        s.edit_here("Mail", "from the PC");
+        assert_eq!(s.sync(), Err(SyncError::OtherKey));
+        assert_eq!(s.sync(), Err(SyncError::OtherKey));
+        assert_eq!(fs::read(&s.remote.path).unwrap(), broken);
+
+        // Damaged here, it looks like one on an old key: unlocking does not
+        // put the remote file, changed since and on this key, in its place.
+        let s = setup();
+        s.session.set(None);
+        s.elsewhere(|db| db.root_mut().add_entry().set_unprotected(fields::TITLE, "Added on the phone"));
+        let working = s.store.read(|st| st.current.clone()).unwrap();
+        fs::write(&working, &broken).unwrap();
+        assert!(Vault::open_current(&s.store, &working, key()).is_err());
+        assert_eq!(fs::read(&working).unwrap(), broken);
+    }
+
+    #[test]
     fn a_store_turned_off_pauses_the_sync_and_refuses_new_links() {
         let s = setup();
         s.edit_here("Mail", "changed here");
