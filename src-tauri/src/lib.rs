@@ -224,7 +224,7 @@ pub fn run() {
         .manage(questions::Questions::default())
         .manage(sync_driver::Driver::default())
         .manage(pswm_core::services::Services::default())
-        .manage(pswm_core::services::Asking::default())
+        .manage(pswm_core::services::Asking::<PathBuf>::default())
         .invoke_handler(tauri::generate_handler![
             databases::status,
             databases::pick_database,
@@ -354,6 +354,8 @@ pub fn run() {
         })
         .setup(move |app| {
             let store = Store::load(state_file);
+            // Nothing to ask of a new user, say: databases go to every service at once.
+            let _ = pswm_core::services::start_unasked(&store);
             app.manage(icons::Cache::in_data_dir(store.dir()));
             app.manage(store);
             opened::clean(&opened::folder()); // copies left by a crash

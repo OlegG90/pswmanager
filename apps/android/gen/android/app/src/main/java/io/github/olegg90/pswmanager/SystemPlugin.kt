@@ -27,8 +27,8 @@ import app.tauri.plugin.Plugin
 class UploadArgs {
   /** The app's state file. */
   lateinit var state: String
-  /** The database syncs with a cloud store: the upload waits for a network. */
-  var cloud: Boolean = true
+  /** Every file the database syncs with is in a cloud: the upload waits for a network. */
+  var network: Boolean = true
 }
 
 /**
@@ -118,7 +118,7 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun scheduleUpload(invoke: Invoke) = answer(invoke) {
     val args = invoke.parseArgs(UploadArgs::class.java)
-    UploadWorker.schedule(activity.applicationContext, args.state, args.cloud)
+    UploadWorker.schedule(activity.applicationContext, args.state, args.network)
     JSObject()
   }
 }

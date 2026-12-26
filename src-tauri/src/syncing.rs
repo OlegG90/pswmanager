@@ -8,7 +8,7 @@ use pswm_core::remote::{self, Cloud, CloudFile, Service};
 use pswm_core::services::{self, Asking, Going, Services, Step};
 use pswm_core::session::Session;
 use pswm_core::store::Store;
-use pswm_core::{join, modules, oauth, webdav};
+use pswm_core::{join, modules, oauth, vault, webdav};
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State, Window};
 use tauri_plugin_dialog::DialogExt;
@@ -123,15 +123,7 @@ pub fn disconnect_service(app: AppHandle, service: Service) -> Result<(), String
 /// services stay as they are.
 #[tauri::command(async)]
 pub fn set_database_sync(app: AppHandle, on: bool) -> Result<(), String> {
-    sync::alone(&app, || {
-        app.state::<Store>()
-            .update(|s| {
-                if let Some(d) = s.current_mut() {
-                    d.sync_off = !on;
-                }
-            })
-            .map_err(|e| e.to_string())
-    })?;
+    sync::alone(&app, || services::set_sync(&app.state(), on))?;
     sync::reset(&app);
     sync::request(&app);
     Ok(())
@@ -140,7 +132,7 @@ pub fn set_database_sync(app: AppHandle, on: bool) -> Result<(), String> {
 /// What the person has to agree to before databases go to every service;
 /// empty when there is nothing to ask.
 #[tauri::command(async)]
-pub fn every_service_plan(store: State<Store>) -> Result<Vec<Going>, String> {
+pub fn every_service_plan(store: State<Store>) -> Vec<Going> {
     services::plan(&store)
 }
 
@@ -174,8 +166,9 @@ pub fn choose_service_file(app: AppHandle, service: Service, file: CloudFile) ->
 #[tauri::command(async)]
 pub fn give_service_key(app: AppHandle, id: u64, password: String, key_file: Option<String>) -> Result<Step, String> {
     let password = Zeroizing::new(password);
-    let password = Some(password.as_str()).filter(|p| !p.is_empty());
-    step(&app, |asking, store, session| asking.give_key(store, session, id, password, key_file.map(PathBuf::from)))
+    let key_file = key_file.map(PathBuf::from);
+    let key = vault::key(Some(password.as_str()).filter(|p| !p.is_empty()), key_file.as_deref())?;
+    step(&app, |asking, store, session| asking.give_key(store, session, id, key, key_file))
 }
 
 /// What to do with the file question `id` is about.

@@ -25,11 +25,6 @@ impl Identity {
         Identity { own: root_id(db), merged }
     }
 
-    /// The id it has now.
-    pub(crate) fn own(&self) -> &str {
-        &self.own
-    }
-
     /// As the state file keeps it ([crate::store::Known]), its own id first.
     pub(crate) fn to_ids(&self) -> Vec<String> {
         std::iter::once(&self.own).chain(&self.merged).cloned().collect()

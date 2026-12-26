@@ -10,11 +10,9 @@ use crate::app::{adopt, off_main, Status};
 use crate::documents::Picked;
 use pswm_core::{modules, webdav};
 use pswm_core::oauth::Pending;
-use pswm_core::remote::{Cloud, CloudFile, RemoteError};
+use pswm_core::remote::{Cloud, CloudFile};
 use pswm_core::session::Session;
 use pswm_core::store::Store;
-use pswm_core::sync::{self, LinkChoice};
-use pswm_core::vault::Vault;
 use serde::Serialize;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
@@ -106,17 +104,6 @@ pub fn webdav_connection() -> Option<webdav::Connection> {
     webdav::connection()
 }
 
-/// Forgets the WebDAV login; refused while the database syncs with the server,
-/// which would then ask to connect at every sync.
-#[tauri::command]
-pub fn disconnect_webdav(app: AppHandle) -> Result<(), String> {
-    if app.state::<Store>().read(|s| s.remote().and_then(|r| r.location.cloud())) == Some(Cloud::WebDav) {
-        return Err("This database syncs with the WebDAV server: stop syncing first".into());
-    }
-    webdav::disconnect();
-    Ok(())
-}
-
 /// The databases in the app's folder in `cloud`.
 #[tauri::command]
 pub async fn cloud_files(cloud: Cloud) -> Result<Vec<CloudFile>, String> {
@@ -132,9 +119,10 @@ pub struct Opened {
 }
 
 /// Makes a database in `cloud` the one on this phone: its working copy is
-/// downloaded into the app's storage and syncs with the store from then on,
-/// and its visible copy goes into `folder`. A copy that cannot be made does not
-/// undo the rest: the sync sheet offers the folder again.
+/// downloaded into the app's storage and syncs with the store from then on
+/// (and with the services connected later), and its visible copy goes into
+/// `folder`. A copy that cannot be made does not undo the rest: the sync sheet
+/// offers the folder again.
 #[tauri::command]
 pub async fn open_cloud_file(app: AppHandle, cloud: Cloud, file: CloudFile, folder: Picked) -> Result<Opened, String> {
     off_main(move || {
@@ -147,42 +135,3 @@ pub async fn open_cloud_file(app: AppHandle, cloud: Cloud, file: CloudFile, fold
     .await
 }
 
-/// Syncs the database on this phone (synced with no cloud store: a local file,
-/// or one that stopped syncing) with `file` in `cloud`, merging the two, or
-/// without `file` uploads it there as a new file. The visible copy that
-/// stopping made the database's file is its copy again. The sync that carries
-/// it out starts at once. A merge needs the database unlocked (its key).
-#[tauri::command]
-pub async fn sync_with_cloud(app: AppHandle, cloud: Cloud, file: Option<CloudFile>) -> Result<Status, String> {
-    off_main(move || {
-        let store = app.state::<Store>();
-        if store.read(|s| s.syncs_with_cloud()) {
-            return Err("This database syncs with a cloud store already".into());
-        }
-        let working = store.read(|s| s.current.clone()).ok_or("Choose a database first")?;
-        // The copy that was the file meanwhile, as the last sync with it left it.
-        let copy_written = store.read(|s| s.remote().and_then(|r| r.revision.clone()));
-        crate::syncing::while_not_syncing(&app, || {
-            match file {
-                Some(file) => {
-                    let key = app.state::<Session>().read(Vault::snapshot).ok().flatten().ok_or("Unlock the database first")?;
-                    sync::link(&store, &working, cloud.location(file), Some(LinkChoice::Merge), Some(&key))?;
-                }
-                None => {
-                    modules::check_cloud(&store, cloud)?;
-                    let bytes = std::fs::read(&working).map_err(|e| format!("Cannot read the database: {e}"))?;
-                    let name = pswm_core::remote::file_name(&working);
-                    let (location, revision) = cloud.create(&name, &bytes).map_err(|e| match e {
-                        RemoteError::Changed => format!("{name} is in {} already: choose it instead", cloud.name()),
-                        e => e.message(),
-                    })?;
-                    sync::attach(&store, &working, location, revision, &bytes)?;
-                }
-            }
-            crate::visible::restore(&store, copy_written)
-        })?;
-        crate::syncing::start(app.clone());
-        Ok(crate::app::status_of(&store, &app.state::<Session>()))
-    })
-    .await
-}

@@ -1052,7 +1052,7 @@ working copy has changed since that sync.
   where `http://` is allowed and the form says the password then travels in the clear. A server with a
   self-signed certificate is refused (a real one: `tailscale cert`, Let's Encrypt). A password that
   changed on the server makes the sync ask to connect again: *Sign in* on the server's row in
-  *Settings → Sync* on Windows, the sync sheet's *Sign in* on the phone. The form starts from the address and user
+  *Settings → Sync* on Windows, the service's sheet on the phone. The form starts from the address and user
   name kept, so another folder or login replaces them; *Disconnect…* forgets them.
 
 **The stores and SyncKit:**
@@ -1082,7 +1082,7 @@ store. This is checked before every release.
 
 ### Syncing with every connected service
 
-On Windows. The phone still syncs a database with one store (`spec-android.md`); the core is shared and has it all.
+What differs on the phone is in `spec-android.md`, under the same heading.
 The screens were designed in [design/sync-every-service.html](design/sync-every-service.html).
 
 **Every database syncs with every connected service**, at the moments in *When it syncs*. A service is a
@@ -1212,7 +1212,7 @@ anything goes anywhere new, the app shows at the unlock which database will go t
 which leaves everything as it was and asks again at the next unlock. Until then *Settings → Sync* has **Start…**, and
 *Connect a service…* asks the same first. When nothing would change (every database
 is in the one service there is, say), nothing is asked. The state
-file keeps the agreement (`everyService`); without it the services are those the databases sync with, as on the phone.
+file keeps the agreement (`everyService`); without it the services are those the databases sync with.
 
 ## Command line
 
@@ -1317,7 +1317,7 @@ the card ones in `card.rs`), and the autofill router reads which fillers are tur
   document) cannot be turned off: it is how the app reaches a file at all, with no connection of its own
   (`StorePlugin::optional`), and a setting that says otherwise is ignored. A connected store, or one a
   database in the list syncs with, cannot be turned off either: its switch is disabled, saying why, and the core refuses
-  the setting until it is disconnected (on the phone, until the database stops syncing there). The autofill categories are not offered on Windows: the autofill router runs on Android only,
+  the setting until it is disconnected. The autofill categories are not offered on Windows: the autofill router runs on Android only,
   so a switch here would change nothing while Auto-Type and the browser extension go on filling.
   Disabled means absent, the same on both apps: a hidden tool is not offered; a file whose importer or
   exporter is off is refused with that said; nothing new links to a store that is off, and a database

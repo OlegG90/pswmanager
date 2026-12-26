@@ -1,18 +1,21 @@
 //! The database's syncs (`docs/spec-android.md`, *Synchronisation*): Sync now,
 //! the sync after an unlock, the upload soon after a change, the upload on
 //! going to the background or locking (and WorkManager's later, when Android
-//! stops the app first), the visible copy written after each, and moving
-//! where the database syncs. The core's [Syncs] runs them one at a time and
-//! keeps the last one's report; this is where the app hands it the sync to do.
+//! stops the app first), the visible copy written after each, and the file on
+//! the phone chosen again. The services are `services.rs`'. The core's [Syncs]
+//! runs them one at a time and keeps the last one's report; this is where the
+//! app hands it the sync to do.
 
 use crate::app::{off_main, status_of, Latest, Status};
 use crate::documents;
 use pswm_core::remote::Location;
+use pswm_core::services::{Overview, Services};
 use pswm_core::session::Session;
 use pswm_core::store::Store;
 use pswm_core::sync;
 use pswm_core::syncs::{Report, Syncs};
 use pswm_core::vault::Vault;
+use serde::Serialize;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State, Wry};
 
@@ -21,13 +24,15 @@ pub(crate) use pswm_core::syncs::OTHER_KEY;
 /// The app's state for its syncs.
 pub(crate) fn manage(app: &AppHandle) {
     app.manage(Syncs::default());
+    app.manage(Services::default());
+    app.manage(crate::services::Asking::default());
     app.manage(UploadSoon::default());
 }
 
 #[tauri::command]
 pub fn sync_now(app: AppHandle) {
-    // Asked for by the person: a remote file refused before is read again.
-    pswm_core::sync::check_again(&app.state::<Store>());
+    // Asked for by the person: a file refused before is read again.
+    app.state::<Services>().look_again(&app.state());
     start(app);
 }
 
@@ -37,16 +42,40 @@ pub fn last_sync(syncs: State<Syncs>) -> Option<Report> {
     syncs.last()
 }
 
-/// Runs `change` to where the database syncs while no sync runs (refused
-/// while one does); a sync asked for meanwhile runs after it, with the change.
-pub(crate) fn while_not_syncing<T>(app: &AppHandle, change: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    app.state::<Syncs>().while_not_syncing(change, || start(app.clone()))
+/// The services, and how the database stands in each.
+#[tauri::command(async)]
+pub fn sync_status(app: AppHandle) -> Overview {
+    app.state::<Services>().overview(&app.state())
+}
+
+/// How often a change that waits for a sync to end looks, and how many times.
+const PAUSE: Duration = Duration::from_millis(100);
+const TRIES: u32 = 600;
+
+/// Runs `change` to the database or to where it syncs while no sync runs, once
+/// the one that does ends; a sync asked for meanwhile runs after it, with the
+/// change.
+pub(crate) fn alone<T>(app: &AppHandle, change: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    app.state::<Syncs>().alone(TRIES, PAUSE, change, || start(app.clone()))
+}
+
+/// Syncs now, waiting for it, after the one that runs, if any.
+pub(crate) fn sync_and_wait(app: &AppHandle) {
+    app.state::<Syncs>().after_running(TRIES, PAUSE, || sync_once(app, &app.state::<Session>()));
+}
+
+/// Forgets what the last syncs did and what they asked: the database, or where
+/// it syncs, is another one.
+pub(crate) fn forget(app: &AppHandle) {
+    app.state::<Syncs>().forget();
+    app.state::<Services>().forget();
+    app.state::<crate::services::Asking>().forget();
 }
 
 /// Syncs now, waiting for it: before a change the remote file must be in step
 /// with (see [Syncs::first]). Nothing to do for a database that syncs with nothing.
 pub(crate) fn sync_first(app: &AppHandle) -> Result<(), String> {
-    if app.state::<Store>().read(|s| s.remote().is_none()) {
+    if !app.state::<Store>().read(|s| s.syncs()) {
         return Ok(());
     }
     app.state::<Syncs>().first(|| sync_once(app, &app.state::<Session>()), || start(app.clone()))
@@ -69,13 +98,28 @@ fn run(app: AppHandle, unlocked: bool) {
     });
 }
 
+/// What a sync did, for the page: the last report, and the services after it.
+#[derive(Clone, Serialize)]
+struct Synced {
+    #[serde(flatten)]
+    report: Report,
+    #[serde(flatten)]
+    services: Overview,
+}
+
 /// One sync with `session` ([Syncs::once]), told to the page (`synced`);
 /// whether it is settled.
 fn sync_once(app: &AppHandle, session: &Session) -> bool {
-    let (report, settled) = app.state::<Syncs>().once(&app.state::<Store>(), session, || crate::visible::refresh(app));
+    let services = app.state::<Services>();
+    let (report, settled) = app.state::<Syncs>().once(&services, &app.state::<Store>(), session, || crate::visible::refresh(app));
+    if let Some(key_file) = app.state::<crate::services::Asking>().key_taken(session) {
+        // The database took the key given for a service's file. Should its key
+        // file not be kept now, the unlock screen can choose it.
+        let _ = crate::database::take_key(app, key_file.as_ref());
+    }
     if let Some(report) = report {
-        // A page that is not listening reads it with `last_sync`.
-        let _ = app.emit("synced", report);
+        // A page that is not listening reads it with `last_sync` and `sync_status`.
+        let _ = app.emit("synced", Synced { report, services: services.overview(&app.state()) });
     }
     settled
 }
@@ -101,17 +145,18 @@ pub(crate) fn upload_pending(app: AppHandle) {
 /// when a change is saved, as the app may go at any moment (Back ends it at
 /// once), and again on going to the background or locking.
 fn schedule_background_upload(app: &AppHandle, store: &Store) {
-    let cloud = store.read(|s| s.syncs_with_cloud());
+    let network = store.read(|s| s.needs_network());
     let Ok(data) = app.path().app_data_dir() else { return };
     // Only a fallback: the upload that follows may well send the changes.
-    let _ = app.state::<crate::system::System<Wry>>().schedule_upload(&data.join(crate::app::STATE_FILE).to_string_lossy(), cloud);
+    let _ = app.state::<crate::system::System<Wry>>().schedule_upload(&data.join(crate::app::STATE_FILE).to_string_lossy(), network);
 }
 
 /// The background upload with the app running in this process: what has not
 /// gone up yet goes now, as an upload only, after a sync that runs (waiting
 /// two minutes at most). Whether it is settled ([sync::settled]).
 pub(crate) fn upload_pending_now(app: &AppHandle) -> bool {
-    app.state::<Syncs>().after_running(120, Duration::from_secs(1), || sync_once(app, &Session::default()))
+    let store = app.state::<Store>();
+    app.state::<Syncs>().after_running(120, Duration::from_secs(1), || !sync::has_pending(&store) || sync_once(app, &Session::default()))
 }
 
 /// How long after the last change it goes up.
@@ -141,27 +186,6 @@ pub(crate) fn upload_soon(app: &AppHandle) {
     });
 }
 
-/// Stops syncing with the cloud store (it cannot be reached, the account has
-/// a problem, or another store is wanted). The visible copy becomes the
-/// database's file, synced like a local file; without one the database stays
-/// in the app only. The remote file is left alone, and the store's account
-/// stays signed in (#225).
-#[tauri::command]
-pub async fn stop_syncing(app: AppHandle) -> Result<Status, String> {
-    off_main(move || {
-        while_not_syncing(&app, || {
-            let store = app.state::<Store>();
-            if !store.read(|s| s.syncs_with_cloud()) {
-                return Err("This database does not sync with a cloud store".into());
-            }
-            crate::visible::stop_syncing(&store)?;
-            app.state::<Syncs>().forget();
-            Ok(status_of(&store, &app.state::<Session>()))
-        })
-    })
-    .await
-}
-
 /// The local file the database syncs with, picked again (its access was
 /// withdrawn, or it was moved): `None` when cancelled. See [sync::choose_again].
 #[tauri::command]
@@ -177,29 +201,26 @@ pub async fn choose_file_again(app: AppHandle) -> Result<Option<Status>, String>
 /// waiting here included; the sync starts at once.
 pub(crate) fn reach_again(app: &AppHandle, location: Location) -> Result<Status, String> {
     let (store, session) = (app.state::<Store>(), app.state::<Session>());
-    while_not_syncing(app, || {
-        if store.read(|s| s.syncs_with_cloud()) {
-            return Err("This database syncs with a cloud store, not a file on this phone".into());
-        }
+    alone(app, || {
         let key = session.read(Vault::snapshot).ok().flatten();
-        if sync::choose_again(&store, location, key.as_ref())? {
-            // A copy from before syncing with a store stopped is not this file.
-            crate::visible::forget(&store)?;
-        }
-        Ok(())
+        sync::choose_again(&store, location, key.as_ref()).map(|_| ())
     })?;
     start(app.clone());
     Ok(status_of(&store, &session))
 }
 
-/// Puts the synced database's visible copy into `folder` (in place of where it was).
+/// Puts the database's visible copy into `folder` (in place of where it was).
+/// Of a database in no service, it is the file from then on.
 #[tauri::command]
 pub async fn set_copy_folder(app: AppHandle, folder: documents::Picked) -> Result<Status, String> {
     off_main(move || {
         let store = app.state::<Store>();
-        let location = store.read(|s| s.remote().map(|r| r.location.clone())).filter(|l| l.cloud().is_some());
-        let name = location.ok_or("Only a database synced with a cloud store has a copy on this phone")?.file_name();
-        crate::visible::place(&app, &folder.uri, &folder.name, &name)?;
+        let name = store.read(|s| s.current().filter(|d| d.own_file().is_none()).map(|d| d.sync_name()));
+        let name = name.ok_or("This database has a file of its own on this phone already")?;
+        alone(&app, || {
+            crate::visible::place(&app, &folder.uri, &folder.name, &name)?;
+            crate::visible::becomes_the_file(&store)
+        })?;
         Ok(status_of(&store, &app.state::<Session>()))
     })
     .await

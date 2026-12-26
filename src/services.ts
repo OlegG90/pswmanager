@@ -1,32 +1,13 @@
-import { api, modulesOn, type Cloud, type Question, type Service, type ServiceAnswer, type ServiceFile, type Step } from './api'
+import { api, modulesOn, type Cloud, type Question, type Service, type ServiceAnswer, type Step } from './api'
 import { busyButton, button, el, enterPresses, errorLine, radioCard } from './dom'
-import { beforeExtension, formatDateTime, formatSize } from './entry-text'
+import { answers, attempt, bothFiles, copyName, fileCard, settle as settleWith, suggested, whyAsked, type Answered, type Questions } from './joining'
 import { keyFileChoice } from './key-fields'
 import { choose, dialog } from './modal'
-import { count } from './vault'
 import { signInTo, STORE_CLOUDS } from './sync-setup'
 
 // Services as the person meets them (docs/spec.md, Syncing with every
 // connected service): connecting one, and the questions a file met there
 // raises. The backend keeps the question and says each next step.
-
-/** What a dialog's step gave: the next step, or why there is none. */
-type Answered = Step | Error
-
-const attempt = (next: Promise<Step>): Promise<Answered> => next.catch((e) => new Error(String(e)))
-
-/** The copy a file that gives way is kept as, as it will be named. */
-const copyName = (question: Question) =>
-  `${question.ours.name.slice(0, beforeExtension(question.ours.name))}.replaced-<date>-<time>.kdbx`
-
-/** One of the two files, in a card. */
-function fileCard(where: string, file: ServiceFile, newer: boolean, known: boolean): HTMLElement {
-  return el('div', { className: 'file-card' },
-    el('b', {}, where), el('span', {}, file.name),
-    el('span', { className: 'hint' }, file.entries === null ? formatSize(file.size) : count(file.entries)),
-    el('span', { className: 'hint' }, file.changed ? `Changed ${formatDateTime(file.changed)}` : known ? 'Date not known' : 'Date not known: it may be newer'),
-    ...(newer ? [el('span', { className: 'tag' }, 'Newer')] : []))
-}
 
 /** The master password or key file of the file there; null for not now. */
 async function askKey({ id, service, theirs }: Question): Promise<Answered | 'unknown' | null> {
@@ -56,53 +37,33 @@ async function askKey({ id, service, theirs }: Question): Promise<Answered | 'un
 }
 
 /** A file whose key nobody knows can only be replaced. */
-function askReplace(question: Question): Promise<'replace' | 'key' | null> {
+function askReplace(question: Question): Promise<Answered | 'key' | null> {
   const { service, ours, theirs } = question
-  return dialog<'replace' | 'key' | null>(`The file in ${service} cannot be opened`, null, (answer) => ({
+  return dialog<Answered | 'key' | null>(`The file in ${service} cannot be opened`, null, (answer) => ({
     body: [
       el('p', {}, 'Without its password it cannot be merged or used here. You can only replace it.'),
       el('div', { className: 'file-cards' }, fileCard('On this PC', ours, false, true), fileCard(`In ${service}`, theirs, false, false)),
       el('p', { className: 'muted' }, `A copy of the file from ${service} stays on this PC: ${copyName(question)}`),
     ],
     buttons: [
-      button(`Replace the file in ${service}`, 'This database goes there instead', () => answer('replace'), 'danger aside'),
+      busyButton(`Replace the file in ${service}`, 'This database goes there instead',
+        async () => answer(await attempt(api.answerService(question.id, 'keepOurs'))), () => {}, 'danger aside'),
       button('Enter key…', 'Enter its master password or key file', () => answer('key')),
     ],
   }), 'Not now', 'form titled')
 }
 
-/** What the three answers to two databases say, by which one is older (null: not known). */
-export function answers(question: Question): { answer: ServiceAnswer; title: string; hint: string }[] {
-  const { service, oursIsOlder } = question
-  const which = (older: boolean) => (oursIsOlder === null ? 'the one' : older ? 'the older one,' : 'the newer one,')
-  const replaceTheirs = {
-    answer: 'keepOurs' as const,
-    title: `Replace ${which(oursIsOlder === false)} in ${service}`,
-    hint: `A copy of it stays on this PC: ${copyName(question)}`,
-  }
-  const replaceOurs = {
-    answer: 'useTheirs' as const,
-    title: `Replace ${which(oursIsOlder === true)} on this PC`,
-    hint: `The one in ${service} then goes to every service; a copy stays: ${copyName(question)}`,
-  }
-  return [
-    { answer: 'merge', title: 'Merge both', hint: 'All entries of the two go into one database, in every service' },
-    ...(oursIsOlder ? [replaceOurs, replaceTheirs] : [replaceTheirs, replaceOurs]),
-  ]
-}
-
 /** What to do with the two databases; the older one's replacing is suggested, when that can be told. */
 function askDecision(question: Question): Promise<Answered | null> {
-  const { service, ours, theirs, oursIsOlder } = question
-  let picked: ServiceAnswer | null = oursIsOlder === null ? null : oursIsOlder ? 'useTheirs' : 'keepOurs'
-  return dialog<Answered | null>(`Another database is in ${service}`, null, (answer) => {
+  let picked: ServiceAnswer | null = suggested(question)
+  return dialog<Answered | null>(`Another database is in ${question.service}`, null, (answer) => {
     const go = busyButton('Replace', 'Do what is chosen above',
       async () => picked && answer(await attempt(api.answerService(question.id, picked))), () => {}, 'primary')
     const show = () => {
       go.textContent = picked === 'merge' ? 'Merge' : 'Replace'
       go.disabled = !picked
     }
-    const options = answers(question).map(({ answer: value, title, hint }) => {
+    const options = answers(question, 'this PC', `on this PC: ${copyName(question)}`).map(({ answer: value, title, hint }) => {
       const { card, radio } = radioCard('service-answer', value, value === picked, title, hint)
       radio.addEventListener('change', () => {
         picked = value
@@ -113,11 +74,8 @@ function askDecision(question: Question): Promise<Answered | null> {
     show()
     return {
       body: [
-        el('p', {}, ours.name.toLowerCase() === theirs.name.toLowerCase()
-          ? 'It has the same file name, but it was made separately from yours.'
-          : 'It was made separately from yours, or has another password.'),
-        el('div', { className: 'file-cards' },
-          fileCard('On this PC', ours, oursIsOlder === false, true), fileCard(`In ${service}`, theirs, oursIsOlder === true, true)),
+        el('p', {}, whyAsked(question)),
+        bothFiles(question, 'this PC'),
         el('div', { className: 'answers', role: 'radiogroup', ariaLabel: 'What to do with the two' }, ...options),
       ],
       buttons: [go],
@@ -144,54 +102,17 @@ async function askLeftover(name: string, syncName: string, service: string): Pro
   return deleted ? `${name} is deleted from ${service}` : `${name} is left in ${service}`
 }
 
-/**
- * Takes the open database's joining with `service` from its `first` step to
- * its end, asking what each step asks. Resolves to what to tell the person,
- * or null when they put it off. `free` says whether the window may ask now;
- * `chosen` joins the file chosen by hand, when the first steps were about the
- * one of the database's own name.
- */
-export async function settle(first: Promise<Step>, service: { title: string; syncName: string }, free = () => true, chosen?: () => Promise<Step>): Promise<string | null> {
-  let step: Answered = await first
-  const kept: string[] = []
-  for (;;) {
-    if (step instanceof Error) throw step.message
-    switch (step.step) {
-      case 'several':
-        throw step.message
-      case 'joined': {
-        if (step.kept) kept.push(`A copy of the file that gave way is kept: ${step.kept}`)
-        if (!step.leftover && chosen) {
-          step = await attempt(chosen())
-          chosen = undefined
-          break
-        }
-        const left = step.leftover ? [await askLeftover(step.leftover, service.syncName, service.title)] : []
-        return [...left, ...kept].join(' · ') || `Joined with ${service.title}`
-      }
-      case 'key': {
-        if (!free()) return null
-        const given = await askKey(step.question)
-        if (!given) return null
-        if (given !== 'unknown') {
-          step = given
-          break
-        }
-        const rest = await askReplace(step.question)
-        if (!rest) return null
-        if (rest === 'replace') step = await attempt(api.answerService(step.question.id, 'keepOurs'))
-        break
-      }
-      case 'database': {
-        if (!free()) return null
-        const answered = await askDecision(step.question)
-        if (!answered) return null
-        step = answered
-        break
-      }
-    }
-  }
+const questions: Questions = {
+  key: askKey,
+  replace: askReplace,
+  decide: askDecision,
+  leftover: askLeftover,
+  kept: (path) => `A copy of the file that gave way is kept: ${path}`,
 }
+
+/** Takes the open database's joining with `service` to its end, in dialogs ([settleWith]). */
+export const settle = (first: Promise<Step>, service: { title: string; syncName: string }, free = () => true) =>
+  settleWith(first, service, questions, free)
 
 /** Joins with a file of another name the person picks in `service`; null when they gave up. */
 export async function chooseAnother(service: Service, about: { title: string; syncName: string }): Promise<string | null> {
@@ -199,8 +120,7 @@ export async function chooseAnother(service: Service, about: { title: string; sy
   if (!files.length) throw `There is no other .kdbx file for this database in ${about.title}`
   const picked = await choose(`Join this database with which file in ${about.title}? The result is kept there as ${about.syncName}.`, files.map((f) => f.name))
   if (picked === null) return null
-  const join = () => api.chooseServiceFile(service, files[picked])
-  return settle(join(), about, undefined, join)
+  return settle(api.chooseServiceFile(service, files[picked]), about)
 }
 
 /**

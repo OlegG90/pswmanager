@@ -27,7 +27,7 @@ export function chooseScreen() {
       el('small', {}, `${cloud === 'webdav' ? 'Connect' : 'Sign in'} once. The file lives in ${STORES[cloud].folder}; a working copy stays on this phone.`))),
     local,
     el('button', { type: 'button', className: 'card', onclick: () => newDatabaseScreen() }, 'Create a new database',
-      el('small', {}, 'With a master password; it goes to a cloud store or a folder on this phone.')),
+      el('small', {}, 'With a master password; it goes to a cloud store or a folder on this phone. More services can be connected later.')),
     el('p', { className: 'muted' }, 'A local file is picked with Android’s file picker; it can be anywhere the picker reaches, also a folder another app syncs.'),
     error.line,
   ])
@@ -113,7 +113,7 @@ function filesScreen(cloud: Cloud, files: CloudFile[]) {
   show([
     backBar('Pick the file', chooseScreen),
     el('p', { className: 'muted' }, folder),
-    ...(files.length ? files.map(pick) : [el('p', {}, 'There is no .kdbx in the app’s folder yet. Put one there from PswManager on Windows (Settings → Sync → Upload) and come back.')]),
+    ...(files.length ? files.map(pick) : [el('p', {}, `There is no .kdbx in the app’s folder yet. Connect ${name} in PswManager on Windows (Settings → Sync), unlock the database there and come back.`)]),
     el('p', { className: 'muted' }, `PswManager sees only its app folder in ${name}. PswManager for Windows opens the same file there.`),
     error.line,
   ], chooseScreen)

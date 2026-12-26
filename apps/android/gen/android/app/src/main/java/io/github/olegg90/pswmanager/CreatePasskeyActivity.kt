@@ -30,7 +30,7 @@ import kotlin.concurrent.thread
 class CreatePasskeyActivity : AppCompatActivity() {
   private lateinit var request: CreatePublicKeyCredentialRequest
   private lateinit var caller: Caller
-  /** The database syncs with a cloud store: the upload waits for a network. */
+  /** Every file the database syncs with is in a cloud: the upload waits for a network. */
   private var cloud = true
   /** A passkey is being made: no second one meanwhile. */
   private var busy = false

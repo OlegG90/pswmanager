@@ -36,6 +36,13 @@ impl Pass {
         Pass { services, taken: None }
     }
 
+    /// A pass that did this with the file at `location`.
+    pub(crate) fn of(location: Location, result: Result<Outcome, SyncError>) -> Pass {
+        let mut pass = Pass::over([location]);
+        pass.keep(0, result);
+        pass
+    }
+
     /// Notes what syncing the service `at` did. One synced again only to send
     /// it what others brought still says what it brought itself.
     pub fn keep(&mut self, at: usize, result: Result<Outcome, SyncError>) {
@@ -87,10 +94,6 @@ impl Pass {
         self.services.iter().filter(|s| in_step(&s.result)).count()
     }
 
-    pub fn sign_in(&self) -> bool {
-        self.services.iter().any(|s| matches!(s.result, Err(SyncError::SignIn(_))))
-    }
-
     /// The services the database has joined.
     fn joined(&self) -> impl Iterator<Item = &ServiceSync> {
         self.services.iter().filter(|s| s.joined)
@@ -116,14 +119,9 @@ impl Pass {
         most_urgent(self.joined()).filter(|_| stops).and_then(|s| s.result.as_ref().err())
     }
 
-    /// What it did, for the status line, and whether it is a problem.
-    pub fn describe(&self, store: &Store) -> (String, bool) {
-        let Some(shown) = self.shown() else { return (String::new(), false) };
-        let in_step = self.in_step();
-        if matches!(shown.result, Err(SyncError::Offline(_))) && in_step > 0 {
-            return (format!("Synced with {in_step} of {} — {} is offline", self.services.len(), shown.location.name()), true);
-        }
-        sync::describe(store, &shown.location, &shown.result)
+    /// What the sync with the document that is the database's own did, if it has one.
+    pub fn own_file(&self) -> Option<&Result<Outcome, SyncError>> {
+        self.services.iter().find(|s| s.location.service().is_none()).map(|s| &s.result)
     }
 }
 
@@ -142,7 +140,7 @@ fn most_urgent<'a>(services: impl Iterator<Item = &'a ServiceSync>) -> Option<&'
     })
 }
 
-fn in_step(result: &Result<Outcome, SyncError>) -> bool {
+pub(crate) fn in_step(result: &Result<Outcome, SyncError>) -> bool {
     matches!(result, Ok(Outcome::UpToDate | Outcome::Uploaded | Outcome::Downloaded(_) | Outcome::Merged(_)))
 }
 
@@ -151,12 +149,24 @@ fn in_step(result: &Result<Outcome, SyncError>) -> bool {
 /// unlock. A service that brought something makes the others due again.
 pub fn sync_all(store: &Store, session: &Session) -> Pass {
     let Some(known) = store.read(|s| s.current().cloned()) else { return Pass::default() };
-    let working = &known.file;
-    let mut pass = Pass::over(known.syncing().iter().map(|r| r.location.clone()));
+    pass_over(store, session, &known.file, known.syncing().iter().map(|r| r.location.clone()).collect())
+}
+
+/// Sends the current database to the services that lack its changes, and asks
+/// nothing of the others: what an upload without the key does, tried again
+/// until they have them.
+pub fn send_behind(store: &Store) -> Pass {
+    let Some(known) = store.read(|s| s.current().cloned()) else { return Pass::default() };
+    pass_over(store, &Session::default(), &known.file, behind(&known))
+}
+
+/// [sync_all] with these of its services.
+fn pass_over(store: &Store, session: &Session, working: &Path, locations: Vec<Location>) -> Pass {
+    let mut pass = Pass::over(locations);
     let mut due: Vec<usize> = (0..pass.services.len()).collect();
     for left in (0..ROUNDS).rev() {
         round(store, session, working, &mut pass, &due);
-        let behind = store.read(|s| s.databases.iter().find(|d| d.file == *working).map(behind)).unwrap_or_default();
+        let behind = store.read(|s| s.databases.iter().find(|d| d.file == working).map(behind)).unwrap_or_default();
         due = (0..pass.services.len()).filter(|&at| in_step(&pass.services[at].result) && behind.contains(&pass.services[at].location)).collect();
         if due.is_empty() {
             break;
@@ -199,6 +209,7 @@ fn round(store: &Store, session: &Session, working: &Path, pass: &mut Pass, due:
 mod tests {
     use super::*;
     use crate::dbfile::sibling;
+    use crate::services::summary;
     use crate::store::Remote;
     use crate::sync::tests::{key, rewrite, setup, Setup};
     use crate::sync::{ensure_working_copy, has_pending};
@@ -295,11 +306,14 @@ mod tests {
         assert!(has_pending(&s.device.store));
         assert!(!pass.settled(), "a background upload tries again");
         assert_eq!(pass.refused(), None, "a new key goes on without it");
-        assert_eq!(pass.describe(&s.device.store), ("Synced with 2 of 3 — the folder is offline".into(), true));
-        // Back in reach, it gets what it lacks, locked too.
+        assert_eq!(summary(&s.device.store, &pass), ("Synced with 2 of 3 — Folder nas offline".into(), true));
+        // Back in reach, it gets what it lacks, locked too, and it alone is asked.
         s.reach(1, true);
         s.device.session.set(None);
-        assert_eq!(results(&s.sync()), [&Ok(Outcome::UpToDate), &Ok(Outcome::Uploaded), &Ok(Outcome::UpToDate)]);
+        let pass = send_behind(&s.device.store);
+        assert_eq!(pass.services().iter().map(|s| s.location.clone()).collect::<Vec<_>>(), s.locations(&[1]));
+        assert_eq!(results(&pass), [&Ok(Outcome::Uploaded)]);
+        assert!(pass.settled());
         assert!(!has_pending(&s.device.store));
         s.assert_settled();
     }
@@ -314,7 +328,7 @@ mod tests {
         fs::rename(s.paths[0].parent().unwrap(), s.device.store.dir().join("away")).unwrap();
         let pass = s.sync();
         assert!(matches!(pass.refused(), Some(SyncError::Offline(_))));
-        assert!(pass.describe(&s.device.store).0.starts_with("Offline — changes waiting"));
+        assert_eq!(summary(&s.device.store, &pass).0, "Changes waiting — offline");
     }
 
     #[test]
@@ -554,7 +568,7 @@ mod tests {
         assert_eq!(pass.shown().unwrap().location, cloud("/b"));
         pass.keep(2, Err(SyncError::SignIn("again".into())));
         assert_eq!(pass.shown().unwrap().location, cloud("/c"));
-        assert!(pass.sign_in() && !pass.settled());
+        assert!(!pass.settled());
         assert_eq!(pass.taken(), Some(&["x".to_string()][..]));
     }
 }

@@ -44,6 +44,11 @@ export function screens() {
     push,
     drop,
 
+    /** Nothing is open over a screen Back leaves the app from: a question may come up there. */
+    get idle(): boolean {
+      return !steps.length
+    },
+
     /** Android's Back: true when the page did something with it. */
     back(): boolean {
       const step = steps.pop()

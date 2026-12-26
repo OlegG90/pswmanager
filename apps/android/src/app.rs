@@ -13,6 +13,7 @@ use pswm_core::error::CommandError;
 use pswm_core::opened;
 use pswm_core::otp;
 use pswm_core::remote::{Cloud, Location};
+use pswm_core::services;
 use pswm_core::session::Session;
 use pswm_core::settings::{self, Settings};
 use pswm_core::store::Store;
@@ -41,7 +42,10 @@ pub fn setup(builder: Builder<Wry>) -> Builder<Wry> {
         .plugin(crate::transfer::init())
         .setup(|app| {
             let data = app.path().app_data_dir()?;
-            app.manage(Store::load(data.join(STATE_FILE)));
+            let store = Store::load(data.join(STATE_FILE));
+            // One database in the one service there is, say: every service gets it from now on.
+            let _ = services::start_unasked(&store);
+            app.manage(store);
             crate::background::remember(app.handle());
             // Shared with the credential provider (provider.rs).
             app.manage(crate::provider::session());
@@ -70,7 +74,6 @@ pub fn setup(builder: Builder<Wry>) -> Builder<Wry> {
             choose_autofill,
             open_local_file,
             forget_database,
-            crate::syncing::stop_syncing,
             unlock,
             unlock_with_biometric,
             biometric_ready,
@@ -99,6 +102,19 @@ pub fn setup(builder: Builder<Wry>) -> Builder<Wry> {
             touch,
             crate::syncing::sync_now,
             crate::syncing::last_sync,
+            crate::syncing::sync_status,
+            crate::services::connect_service,
+            crate::services::disconnect_preview,
+            crate::services::disconnect_service,
+            crate::services::set_database_sync,
+            crate::services::every_service_plan,
+            crate::services::start_every_service,
+            crate::services::ask_about_service,
+            crate::services::service_files,
+            crate::services::choose_service_file,
+            crate::services::give_service_key,
+            crate::services::answer_service,
+            crate::services::delete_leftover,
             pick_folder,
             crate::syncing::set_copy_folder,
             crate::syncing::choose_file_again,
@@ -106,10 +122,8 @@ pub fn setup(builder: Builder<Wry>) -> Builder<Wry> {
             cloud::sign_in,
             cloud::cloud_files,
             cloud::connect_webdav,
-            cloud::disconnect_webdav,
             cloud::webdav_connection,
             cloud::open_cloud_file,
-            cloud::sync_with_cloud,
             crate::create::create_database,
             crate::visible::copy_name_taken,
             crate::editing::edit_entry,
@@ -182,10 +196,13 @@ pub struct Status {
 struct Database {
     title: String,
     description: String,
-    /// Where it syncs with, for people.
+    /// What it syncs with, for people: its own file, and the services it is in.
     synced_with: Option<String>,
-    /// The cloud store it syncs with, if one (and so it may have a visible copy).
-    cloud: Option<pswm_core::remote::Cloud>,
+    /// The file on this phone that is its own, by name; without one it may
+    /// have a visible copy.
+    file: Option<String>,
+    /// Services are connected and it goes to them: there is a sync to start by hand.
+    linked: bool,
     /// The folder its visible copy is in, if one was chosen.
     copy_folder: Option<String>,
     /// The key file it is unlocked with, by name, if it has one.
@@ -208,8 +225,9 @@ pub fn status_of(store: &Store, session: &Session) -> Status {
         s.current().map(|k| Database {
             title: k.title(),
             description: k.description.clone().unwrap_or_default(),
-            synced_with: k.remote().map(|r| r.location.describe()),
-            cloud: k.remote().and_then(|r| r.location.cloud()),
+            synced_with: Some(k.syncing().iter().map(|r| r.location.service().map_or_else(|| r.location.describe(), |s| s.title())).collect::<Vec<_>>().join(", ")).filter(|s| !s.is_empty()),
+            file: k.own_file().map(|r| r.location.file_name()),
+            linked: !s.services.is_empty() && !k.sync_off,
             // Read from the same state: not inside this read, which holds it.
             copy_folder: None,
             key_file: None,
@@ -247,15 +265,15 @@ pub fn adopt(app: &AppHandle, location: Location) -> Result<Status, String> {
 }
 
 /// Forgets the database (locking it first); its working copy goes too, the
-/// file it synced with stays where it is, and the store's account is signed
-/// out (the phone has one database). Refused while the working copy has
+/// files it synced with stay where they are, and every service is signed out
+/// of (the phone has one database). Refused while the working copy has
 /// changes the file lacks: they would be lost.
 #[tauri::command]
 async fn forget_database(app: AppHandle) -> Result<Status, String> {
     off_main(move || {
         let (store, session) = (app.state::<Store>(), app.state::<Session>());
-        if sync::has_pending(&store) {
-            return Err("This database has changes its file does not have yet: unlock it to sync them first".into());
+        if store.read(|s| s.current().is_some_and(sync::is_only_here)) {
+            return Err("This phone has changes that a file of this database lacks. Unlock it first, then sync it, disconnect the service that lacks them, or keep a copy on this phone (Settings → Sync)".into());
         }
         session.set(None);
         if let Some(current) = store.read(|s| s.current().cloned()) {
@@ -263,11 +281,18 @@ async fn forget_database(app: AppHandle) -> Result<Status, String> {
             for suffix in pswm_core::dbfile::with_kept(&current.file) {
                 let _ = std::fs::remove_file(pswm_core::dbfile::sibling(&current.file, &suffix));
             }
-            // Every store: one whose syncing was stopped is signed in still.
+            for copy in pswm_core::join::kept_beside(&current.file) {
+                let _ = std::fs::remove_file(copy);
+            }
+            for service in store.read(|s| s.services.clone()) {
+                services::disconnect(&store, &service)?;
+            }
+            // Every store: a sign-in given up on the way may be kept still.
             for cloud in [Cloud::Dropbox, Cloud::OneDrive, Cloud::Google, Cloud::WebDav] {
                 cloud.sign_out();
             }
             crate::visible::forget(&store)?;
+            crate::syncing::forget(&app);
             forget_key_file(&store)?;
             // It is this database's key.
             let _ = app.state::<Biometric<Wry>>().forget();
@@ -400,6 +425,8 @@ fn open(app: &AppHandle, password: Option<&str>, key_file: Option<&[u8]>) -> Res
     app.state::<Session>().set(Some(vault));
     crate::provider::unlocked_in_app(&app.state::<Store>());
     app.state::<Activity>().touch();
+    // A file refused before is read again, with the key given now.
+    app.state::<services::Services>().look_again(&app.state());
     crate::syncing::start(app.clone());
     Ok(listing)
 }
@@ -488,6 +515,7 @@ pub(crate) fn lock_and_tell(app: &AppHandle, in_front: bool) {
 fn lock_now(app: &AppHandle) {
     app.state::<Session>().set(None);
     app.state::<pswm_core::gauth::Session>().cancel();
+    app.state::<crate::services::Asking>().forget();
     // As on Windows: what has not gone up yet goes now; a merge waits for the next unlock.
     crate::syncing::upload_pending(app.clone());
     if let Ok(folder) = open_folder(app) {

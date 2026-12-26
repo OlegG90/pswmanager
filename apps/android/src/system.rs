@@ -34,7 +34,7 @@ struct Granted {
 #[derive(Serialize)]
 struct UploadArgs<'a> {
     state: &'a str,
-    cloud: bool,
+    network: bool,
 }
 
 impl<R: Runtime> System<R> {
@@ -67,8 +67,8 @@ impl<R: Runtime> System<R> {
     }
 
     /// Asks WorkManager to upload what the state file `state` says is waiting,
-    /// once there is a network for a `cloud` store (`UploadWorker.kt`).
-    pub fn schedule_upload(&self, state: &str, cloud: bool) -> Result<(), String> {
-        self.run("scheduleUpload", UploadArgs { state, cloud })
+    /// once there is a network if it needs a `network` (`UploadWorker.kt`).
+    pub fn schedule_upload(&self, state: &str, network: bool) -> Result<(), String> {
+        self.run("scheduleUpload", UploadArgs { state, network })
     }
 }

@@ -13,7 +13,8 @@ import { type IconName, svgIcon } from './icons'
 import { app, confirmSheet, copied, iconButton, overlay, screens, sheet, show, snack } from './page'
 import { settingsPeek, settingsScreen } from './settings'
 import { closing, slide, type Sliding, swipes } from './slides'
-import { otherKeyScreen, pullToSync, syncButton, syncSheet } from './sync'
+import { askAboutServices, syncSheet } from './services'
+import { otherKeyScreen, pullToSync, syncButton } from './sync'
 import { toolsSheet } from './tools'
 import { lock } from './unlock'
 
@@ -181,6 +182,8 @@ export function listScreen(opened: Listing) {
       fill()
     }, () => (app.listingOld = true))
   }
+  /** What the last sync found and only the person can settle. */
+  const ask = () => void (app.askForKey() ? otherKeyScreen() : askAboutServices())
   // A sync may have changed entries while another screen (Settings, say) was open.
   readAgain()
   status.classList.toggle('problem', app.syncProblem)
@@ -189,9 +192,9 @@ export function listScreen(opened: Listing) {
     status.classList.toggle('problem', synced.problem)
     newKey.hidden = !synced.otherKey
     readAgain()
-    if (app.askForKey()) void otherKeyScreen()
+    ask()
   })
-  if (app.askForKey()) void otherKeyScreen()
+  ask()
 }
 
 const entriesCount = (n: number) => `${n} ${n === 1 ? 'entry' : 'entries'}`

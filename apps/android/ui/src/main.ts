@@ -18,8 +18,10 @@ async function start() {
   // Hidden meanwhile, the page has told the backend so already, and must not undo that.
   if (!document.hidden) void api.stayUnlocked()
   if (!app.database) chooseScreen()
-  else if (status.unlocked) listScreen(await api.listing())
-  else unlockScreen()
+  else if (status.unlocked) {
+    app.overview = await api.syncStatus()
+    listScreen(await api.listing())
+  } else unlockScreen()
 }
 
 /** Shows the unlock screen after the database locked by itself: left alone

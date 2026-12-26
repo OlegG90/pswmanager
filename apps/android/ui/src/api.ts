@@ -1,15 +1,17 @@
 import { invoke } from '../../../../src/invoke'
-import type { Cloud, CloudFile, DatabaseSetting, DatabaseSettings, Encryption, Entry, EntryData, EntryDetail, FileChange, GeneratorOptions, MergePreview, Similar, SimilarCriteria, StagedFile, Strength, Version, VersionDetail, ExportFormat, Exported, GauthProgress, Module } from '../../../../src/api'
+import type { Cloud, CloudFile, DatabaseSetting, DatabaseSettings, Encryption, Entry, EntryData, EntryDetail, FileChange, GeneratorOptions, Going, MergePreview, Service, ServiceAnswer, Similar, SimilarCriteria, StagedFile, Step, Strength, SyncOverview, Version, VersionDetail, ExportFormat, Exported, GauthProgress, Module } from '../../../../src/api'
 
-export type { Cloud, CloudFile, Entry, EntryData, EntryDetail, MergePreview, Similar, Version, VersionDetail, ExportFormat, Exported, GauthProgress }
+export type { Cloud, CloudFile, Entry, EntryData, EntryDetail, MergePreview, Service, Similar, SyncOverview, Version, VersionDetail, ExportFormat, Exported, GauthProgress }
 
 export interface Database {
   title: string
   description: string
-  /** Where it syncs with, for people. */
+  /** What it syncs with, for people: its own file, and the services it is in. */
   syncedWith: string | null
-  /** The cloud store it syncs with, if one (and so it may have a visible copy). */
-  cloud: Cloud | null
+  /** The file on this phone that is its own, by name; without one it may have a visible copy. */
+  file: string | null
+  /** Services are connected and it goes to them: there is a sync to start by hand. */
+  linked: boolean
   /** The folder its visible copy is in, if one was chosen. */
   copyFolder: string | null
   /** The key file it is unlocked with, by name, if it has one. */
@@ -75,11 +77,11 @@ export interface Synced {
   problem: boolean
   /** The entries changed: read the list again. */
   changed: boolean
-  /** The store wants the user to sign in again. */
-  signIn: boolean
+  /** The database's own file cannot be read or written: it can be chosen again. */
+  fileProblem: boolean
   /** The visible copy could not be written, and why. */
   copyProblem: string | null
-  /** The remote file opens with a key this phone does not know (another device changed it). */
+  /** The database's own file opens with a key this phone does not know (another device changed it). */
   otherKey: boolean
 }
 
@@ -126,10 +128,27 @@ export const api = {
   status: () => invoke<Status>('status'),
   openLocalFile: () => invoke<Status | null>('open_local_file'),
   forgetDatabase: () => invoke<Status>('forget_database'),
-  /** Stops syncing with the cloud store; the visible copy becomes the file. */
-  stopSyncing: () => invoke<Status>('stop_syncing'),
-  /** Syncs this database with `file` in the store (merged), or uploads it there as a new file (null). */
-  syncWithCloud: (cloud: Cloud, file: CloudFile | null) => invoke<Status>('sync_with_cloud', { cloud, file }),
+  /** The services, and how the database stands in each. */
+  syncStatus: () => invoke<SyncOverview>('sync_status'),
+  /** Connects a service, signed in to already: the database is kept there from now on. */
+  connectService: (service: Service) => invoke<Status>('connect_service', { service }),
+  /** Whether the database has changes the service lacks, by its title. */
+  disconnectPreview: (service: Service) => invoke<string[]>('disconnect_preview', { service }),
+  /** Forgets a service and signs out of it; after the last one the visible copy becomes the file. */
+  disconnectService: (service: Service) => invoke<Status>('disconnect_service', { service }),
+  setDatabaseSync: (on: boolean) => invoke<Status>('set_database_sync', { on }),
+  /** What to agree to before the database goes to every service; empty for nothing. */
+  everyServicePlan: () => invoke<Going[]>('every_service_plan'),
+  startEveryService: () => invoke<void>('start_every_service'),
+  /** Looks at the database's file in a service and says what it asks. */
+  askAboutService: (service: Service) => invoke<Step>('ask_about_service', { service }),
+  /** The files of other names there it may be joined with. */
+  serviceFiles: (service: Service) => invoke<CloudFile[]>('service_files', { service }),
+  chooseServiceFile: (service: Service, file: CloudFile) => invoke<Step>('choose_service_file', { service, file }),
+  giveServiceKey: (id: number, password: string, keyFile: NewKeyFile) => invoke<Step>('give_service_key', { id, password, keyFile }),
+  answerService: (id: number, answer: ServiceAnswer) => invoke<Step>('answer_service', { id, answer }),
+  /** Deletes the file chosen by hand from its service, once the database went there. */
+  deleteLeftover: () => invoke<void>('delete_leftover'),
   /** With biometric unlock on and no sealed key (or the password due), the key is then sealed for it. */
   unlock: (password: string) => invoke<Listing>('unlock', { password }),
   /** Rejects with `cancelled` when the user chose the master password. */
@@ -173,8 +192,6 @@ export const api = {
   connectWebdav: (address: string, user: string, password: string) => invoke<void>('connect_webdav', { address, user, password }),
   /** The WebDAV server connected to (its address and user name), if any. */
   webdavConnection: () => invoke<{ address: string; user: string } | null>('webdav_connection'),
-  /** Forgets the WebDAV login; refused while the database syncs with it. */
-  disconnectWebdav: () => invoke<void>('disconnect_webdav'),
   /** Makes a new database and puts it in a store (with its visible copy in `folder`) or a folder. */
   createDatabase: (name: string, password: string, place: { kind: 'cloud'; cloud: Cloud; folder: Picked } | { kind: 'folder'; folder: Picked }) =>
     invoke<{ status: Status; copyProblem: string | null }>('create_database', { name, password, place }),
@@ -268,7 +285,7 @@ export const api = {
   setEncryption: (encryption: Encryption) => invoke<DatabaseSettings>('set_encryption', { encryption }),
   /** After `current` proves right: an empty `password` means none. */
   changeMasterKey: (current: string, password: string, keyFile: NewKeyFile) => invoke<Status>('change_master_key', { current, password, keyFile }),
-  /** The key another device changed the database to; the remote file is synced with it. */
+  /** The key another device changed the database's own file to; it is synced with it. */
   enterOtherKey: (password: string, keyFile: NewKeyFile) => invoke<Status>('enter_other_key', { password, keyFile }),
   /** Moves entries to the recycle bin. */
   deleteEntries: (ids: string[]) => invoke<Listing>('delete_entries', { ids }),

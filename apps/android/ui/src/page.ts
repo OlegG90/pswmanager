@@ -52,6 +52,15 @@ export function sheet(fill: (close: () => void) => Node[], closed?: () => void) 
   shade.append(el('div', { className: 'panel' }, ...fill(close)))
 }
 
+/** A panel that asks something: what was answered, or `dismissed` when it was
+ *  closed. A new screen (the database locked, say) leaves it unanswered. */
+export function askSheet<T>(dismissed: T, fill: (answer: (given: T) => void) => Node[]): Promise<T> {
+  return new Promise((resolve) => {
+    let result = dismissed
+    sheet((close) => fill((given) => ((result = given), close())), () => resolve(result))
+  })
+}
+
 /** Asks before `action`, which runs on `yes`. */
 export function confirmSheet(question: string, yes: string, action: () => void) {
   sheet((close) => [el('p', {}, question), button(yes, yes, () => (close(), action()), 'primary'), button('Cancel', 'Cancel', close, 'link')])

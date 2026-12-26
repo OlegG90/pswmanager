@@ -7,7 +7,7 @@ use crate::sync_driver::{Driver, Host};
 use crate::Session;
 use pswm_core::dbfile::OpenError;
 use pswm_core::store::Store;
-use pswm_core::services::{self, Asking, ServiceStatus, Services};
+use pswm_core::services::{self, Asking, Overview, Services};
 use pswm_core::sync_all::{sync_all, Pass};
 use pswm_core::syncs::SYNC_RUNNING;
 // The sync itself, for the rest of the app beside the driver here.
@@ -30,12 +30,8 @@ const QUIT_WAIT: Duration = Duration::from_secs(10);
 pub struct Shown {
     #[serde(flatten)]
     status: Status,
-    /// The current database's name in every service, and whether it syncs at all.
-    sync_name: Option<String>,
-    sync_off: bool,
-    /// The person agreed that databases go to every service.
-    agreed: bool,
-    services: Vec<ServiceStatus>,
+    #[serde(flatten)]
+    services: Overview,
 }
 
 /// The app, as the driver sees it.
@@ -89,9 +85,7 @@ impl Host for App<'_> {
 }
 
 fn shown(app: &AppHandle, status: Status) -> Shown {
-    let store = app.state::<Store>();
-    let (sync_name, sync_off, agreed) = store.read(|s| (s.current().map(|d| d.sync_name()), s.current().is_some_and(|d| d.sync_off), s.every_service));
-    Shown { status, sync_name, sync_off, agreed, services: app.state::<Services>().list(&store) }
+    Shown { status, services: app.state::<Services>().overview(&app.state()) }
 }
 
 fn driver(app: &AppHandle) -> tauri::State<'_, Driver> {
