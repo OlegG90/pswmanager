@@ -306,7 +306,7 @@ pub fn take_remote_with_key(store: &Store, working: &Path, key: &keepass::Databa
             continue;
         }
         // Another database there is never taken for this one: it is asked about once this is unlocked.
-        if !keepass::Database::parse(&file.0, key.clone()).is_ok_and(|db| known.is_same(&Identity::of(&db))) {
+        if !crate::dbfile::parse(&file.0, key.clone()).is_ok_and(|db| known.is_same(&Identity::of(&db))) {
             continue;
         }
         // One that has every change made here is taken before one that lacks some.

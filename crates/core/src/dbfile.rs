@@ -695,12 +695,15 @@ pub(crate) fn parse(bytes: &[u8], key: DatabaseKey) -> Result<Database, Database
 /// and KeePass 1 files nothing checks the key before the data is decrypted
 /// with it, and keepass-rs takes off the padding first: of 256 wrong keys
 /// about 255 fail there. A damaged end of such a file fails the same way
-/// with the right key, so it counts as a wrong key too. In KDBX 4 the key and the data
-/// are checked before, and bad padding is damage.
+/// with the right key, so it counts as a wrong key too, unless the data is
+/// not whole blocks of the cipher (16 bytes): that is a file cut short, as
+/// one half-synced. In KDBX 4 the key and the data are checked before, and
+/// bad padding is damage.
 fn wrong_key_told(bytes: &[u8], e: DatabaseOpenError) -> DatabaseOpenError {
-    let unchecked = matches!(DatabaseVersion::parse(bytes), Ok(DatabaseVersion::KDB(_) | DatabaseVersion::KDB3(_)));
+    let data = crate::encryption::unchecked_data_start(bytes).and_then(|start| bytes.len().checked_sub(start));
+    let whole = data.is_some_and(|length| length > 0 && length % 16 == 0);
     match e {
-        DatabaseOpenError::Cryptography(CryptographyError::InvalidPadding(_)) if unchecked => DatabaseKeyError::IncorrectKey.into(),
+        DatabaseOpenError::Cryptography(CryptographyError::InvalidPadding(_)) if whole => DatabaseKeyError::IncorrectKey.into(),
         other => other,
     }
 }
@@ -779,12 +782,12 @@ pub mod tests {
         data.extend(vec![padding as u8; padding]);
 
         let mut transformed = hash(&hash(password.as_bytes()));
-        for half in transformed.chunks_exact_mut(16) {
-            Aes256::new(&SEED.into()).encrypt_block(half.try_into().unwrap());
+        for half in transformed.as_chunks_mut::<16>().0 {
+            Aes256::new(&SEED.into()).encrypt_block(half.into());
         }
         let cipher = Aes256::new(&hash(&[SEED, hash(&transformed)].concat()).into());
         let mut last = IV;
-        for block in data.chunks_exact(16) {
+        for block in data.as_chunks::<16>().0 {
             for (byte, plain) in last.iter_mut().zip(block) {
                 *byte ^= plain;
             }
@@ -829,8 +832,8 @@ pub mod tests {
     #[test]
     fn bad_padding_is_a_wrong_key_only_where_nothing_checked_the_key_before() {
         let bad_padding = |file: &[u8]| {
-            let errors = (0..).map(|n| Database::parse(file, password(&format!("wrong {n}"))).unwrap_err());
-            errors.into_iter().find(|e| matches!(e, DatabaseOpenError::Cryptography(_))).unwrap()
+            let mut errors = (0..).map(|n| Database::parse(file, password(&format!("wrong {n}"))).unwrap_err());
+            errors.find(|e| matches!(e, DatabaseOpenError::Cryptography(_))).unwrap()
         };
         let kdbx3 = kdbx31(uuid::Uuid::from_u128(1), "pw");
         // KeePass 1 with AES, one round, and data no key opens.
@@ -844,8 +847,12 @@ pub mod tests {
         let mut kdbx4 = Vec::new();
         Database::new().save(&mut kdbx4, key()).unwrap();
         assert!(matches!(open_error(&wrong_key_told(&kdbx4, bad_padding(&kdbx3))), OpenError::Other(_)));
-        // What is damaged before the data is decrypted is not the key's fault.
-        assert!(matches!(open_error(&parse(&kdbx3[..60], key()).unwrap_err()), OpenError::Other(_)));
+        // A file cut short is not the key's fault, in its header or in its data.
+        let data = crate::encryption::unchecked_data_start(&kdbx3).unwrap();
+        for length in [60, data, data + 40, kdbx3.len() - 1] {
+            assert!(matches!(open_error(&parse(&kdbx3[..length], key()).unwrap_err()), OpenError::Other(_)), "{length}");
+        }
+        assert!(matches!(open_error(&parse(&keepass1[..keepass1.len() - 1], key()).unwrap_err()), OpenError::Other(_)));
     }
 
     #[test]
