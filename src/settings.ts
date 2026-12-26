@@ -1,4 +1,4 @@
-import { api, type BackupInfo, type DatabaseSetting, type DatabaseSettings, type Module, type SettingName, type Settings, type Status, type Theme } from './api'
+import { api, type BackupInfo, type DatabaseSetting, type DatabaseSettings, type Module, type SettingName, type Settings, type Status, type SyncStatus, type Theme } from './api'
 import { getVersion } from '@tauri-apps/api/app'
 import { busyButton, button, el } from './dom'
 import { formatDateTime, formatSize } from './entry-text'
@@ -8,8 +8,7 @@ import { changeMasterKey } from './change-key'
 import { changeEncryption, describeEncryption } from './change-encryption'
 import { HISTORY_ITEMS, HISTORY_SIZE, versions, versionsGoing, withValue, type Choice } from './database-settings'
 import { moduleGroups, moduleHint, switchable, turned } from './modules-settings'
-import { setUpSync } from './sync-setup'
-import { connectWebDav } from './webdav'
+import { syncServices } from './sync-settings'
 
 const minutes = (never: string): Choice[] =>
   [...[1, 5, 15, 30, 60].map((m): Choice => [m, `${m} min`]), [0, never]]
@@ -59,6 +58,10 @@ let shownTab: SettingsTab = 'general'
 export function showSettingsTab(tab: SettingsTab) {
   shownTab = tab
 }
+
+/** Draws Settings › Sync again with a newer status, while it is shown. */
+let drawServices: ((status: SyncStatus) => void) | null = null
+export const showSyncInSettings = (status: SyncStatus) => drawServices?.(status)
 
 /** The tab shown, or shown last. */
 export const settingsTab = () => shownTab
@@ -177,10 +180,13 @@ export async function renderSettings(
   onError: (message: string) => void,
   onDatabase: (settings: DatabaseSettings) => void = () => {},
 ) {
-  const waiting = el('p', { className: 'muted', hidden: true })
   // Locked: no database settings to show.
   const [settings, status, version, saved, savedBackup, connected, fetchedModules] = await Promise.all([
     api.settings(), api.status(), getVersion(), api.databaseSettings().catch(() => null), api.backup(), api.browserAssociations().catch(() => []), api.modules()])
+  const services = syncServices({ toggle, row, group, tell: onError }, status.unlocked)
+  drawServices = (status) => {
+    if (container.contains(services.place)) services.show(status)
+  }
   let associations = connected
   let database = saved
   let backup = savedBackup
@@ -281,31 +287,6 @@ export async function renderSettings(
     draw(await api.settings(), await api.status())
   }
 
-  /** Sync for the open database: where it syncs and Stop, or Upload / Link. */
-  function syncControl(status: Status): HTMLElement {
-    const redraw = async () => draw(await api.settings(), await api.status())
-    const run = (action: () => Promise<unknown>) => async () => {
-      try {
-        await action()
-      } catch (e) {
-        onError(String(e))
-      }
-      await redraw()
-    }
-    if (!status.database) return el('span', { className: 'value' }, 'No database')
-    if (status.syncedWith) {
-      // A WebDAV login that changed on the server is entered here again.
-      const connect = status.syncKind === 'webdav'
-        ? [button('Connect…', 'Enter the WebDAV address or password again', run(async () => (await connectWebDav()) && api.syncNow()))]
-        : []
-      return el('span', { className: 'sync-control' }, el('span', { className: 'value' }, status.syncedWith), ...connect,
-        button('Stop syncing', 'Keep the file as it is, without sync', run(api.stopSync)))
-    }
-    return el('span', { className: 'sync-control' }, el('span', { className: 'value' }, 'Not synced'),
-      button('Upload…', 'Put this database into a store as a new file, and sync with it', run(() => setUpSync('upload', waiting))),
-      button('Link…', 'Sync with a file already in a store', run(() => setUpSync('link', waiting))))
-  }
-
   /** Settings › Modules (#412), as both apps behave (`modules-settings.ts`):
    *  labels and hints come from the core (`Module`); the frontend keeps no
    *  copy of them. */
@@ -392,13 +373,12 @@ export async function renderSettings(
         database = d
         draw(s, next)
       })] : [],
-      sync: () => [
-        group('Sync',
-          row('This database', status.database ?? '', syncControl(status)),
-          waiting,
-          row('Check for remote changes', 'While unlocked',
-            select('Check for remote changes', s.syncEveryMinutes, SYNC_EVERY, 'min', set('syncEveryMinutes')))),
-      ],
+      sync: () => {
+        api.syncStatus().then(services.show, (e) => onError(String(e)))
+        return [services.place, group('Checking',
+          row('Check for remote changes', 'While the database is unlocked',
+            select('Check for remote changes', s.syncEveryMinutes, SYNC_EVERY, 'min', set('syncEveryMinutes'))))]
+      },
       backup: () => (backup ? [backupGroup(backup, () => draw(s, status))] : []),
       modules: () => modulesGroup(s, status),
       about: () => [

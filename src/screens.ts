@@ -69,16 +69,17 @@ export interface ScreenKey {
 
 /**
  * Which screen the window shows, and what goes with showing it: an unlock
- * under way, Windows Hello's prompt, a copy of the database that needs a key.
+ * under way, Windows Hello's prompt, what was asked since.
  * It holds the rules on that state and nothing of the page: the window draws
  * what it says, and asks it what a key does.
  */
 export function screenState() {
   let screen: Screen = { kind: 'unlock' }
-  /** The copy that needs a key, as the app last said (`key-needed`); null when none does. */
-  let keyNeededFor: string | null = null
-  /** A key was asked for in a dialog since the unlock: that happens once, then the button stays. */
-  let keyAsked = false
+  /** The file on this PC needs a key, as the app last said (`key-needed`). */
+  let keyNeeded = false
+  /** What was asked in a dialog since the unlock, the key or a service's file:
+   *  each once, then its button stays. */
+  const asked = new Set<string>()
 
   const under = () => underOf(screen)
   /** `shown` in place of what the settings are over, the settings staying over it. */
@@ -114,9 +115,6 @@ export function screenState() {
     get pageOpen() {
       return screen.kind === 'settings' || screen.kind === 'report'
     },
-    get keyNeededFor() {
-      return keyNeededFor
-    },
 
     /** The unlock screen of the current database. */
     showUnlock() {
@@ -130,7 +128,7 @@ export function screenState() {
      *  were open; what an unlocked window shows stays. A key is asked for anew. */
     unlock() {
       if (!unlocked()) show({ kind: 'records' })
-      keyAsked = false
+      asked.clear()
     },
     /** The database locked, from any screen: the unlock screen, the settings
      *  and a report closed. */
@@ -179,18 +177,25 @@ export function screenState() {
       }
     },
 
-    /** The app said which copy needs a key (`key-needed`); null when none does. */
-    keyNeeded(copy: string | null) {
-      keyNeededFor = copy
+    /** The app said whether the file on this PC needs a key (`key-needed`). */
+    setKeyNeeded(needed: boolean) {
+      keyNeeded = needed
     },
-    /** The copy to ask the key for in a dialog now, if any: once per unlock
-     *  unless `again` (the button), and not while the window is `busy` with a
-     *  question or the editor, locked, or showing the settings. */
-    askForKey(again: boolean, busy: boolean): string | null {
-      if (!keyNeededFor || !unlocked() || busy || screen.kind === 'settings' || (keyAsked && !again)) return null
-      keyAsked = true
-      return keyNeededFor
+    /** Whether to ask for that key in a dialog now ([askAbout]), `again` for
+     *  the button. */
+    askForKey(again: boolean, busy: boolean): boolean {
+      if (again) asked.delete('key')
+      return keyNeeded && state.askAbout('key', busy)
     },
+    /** Whether the window may ask about `what` by itself now: once per unlock,
+     *  and not while it is `busy` with a question or the editor, locked, or
+     *  showing the settings. */
+    askAbout(what: string, busy: boolean): boolean {
+      if (!state.mayAsk(busy) || asked.has(what)) return false
+      asked.add(what)
+      return true
+    },
+    mayAsk: (busy: boolean) => unlocked() && !busy && screen.kind !== 'settings',
   }
   return state
 }

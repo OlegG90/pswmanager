@@ -4,7 +4,6 @@
 use crate::edit;
 use crate::staged::Staged;
 use crate::vault::Vault;
-use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -23,23 +22,15 @@ struct Inner {
 /// What there is while the database is unlocked: each unlock starts afresh.
 struct Unlocked {
     vault: Vault,
-    key_needed: KeyNeeded,
+    /// The file on this device opens with a key it does not know (another
+    /// program replaced it): the window offers to enter it.
+    key_needed: bool,
     /// When the user was checked again for an export (#240).
     export_checked: Option<Instant>,
 }
 
 /// How long a check for an export allows it.
 const EXPORT_WINDOW: Duration = Duration::from_secs(5 * 60);
-
-/// Which copies of the unlocked database open with a key this device does not
-/// know yet (another device changed it): the window offers to enter it.
-#[derive(Clone, Copy, Default, PartialEq, Serialize)]
-pub struct KeyNeeded {
-    /// The file on this device, replaced by another program.
-    pub local: bool,
-    /// The remote file, at the last sync.
-    pub remote: bool,
-}
 
 impl Session {
     pub fn with<R>(&self, f: impl FnOnce(&Vault) -> Option<R>) -> Result<R, String> {
@@ -57,7 +48,7 @@ impl Session {
     }
 
     pub fn set(&self, vault: Option<Vault>) {
-        *self.0.unlocked.lock().unwrap() = vault.map(|vault| Unlocked { vault, key_needed: KeyNeeded::default(), export_checked: None });
+        *self.0.unlocked.lock().unwrap() = vault.map(|vault| Unlocked { vault, key_needed: false, export_checked: None });
         self.0.staged.clear();
     }
 
@@ -97,17 +88,14 @@ impl Session {
         self.0.unlocked.lock().unwrap().is_some()
     }
 
-    /// None while locked.
-    pub fn key_needed(&self) -> KeyNeeded {
-        self.0.unlocked.lock().unwrap().as_ref().map(|u| u.key_needed).unwrap_or_default()
+    /// Whether the file on this device needs a key; false while locked.
+    pub fn key_needed(&self) -> bool {
+        self.0.unlocked.lock().unwrap().as_ref().is_some_and(|u| u.key_needed)
     }
 
-    /// Changes [KeyNeeded] while unlocked: what it was and is, or `None` when locked.
-    pub fn change_key_needed(&self, change: impl FnOnce(&mut KeyNeeded)) -> Option<(KeyNeeded, KeyNeeded)> {
+    /// Notes whether it does, while unlocked: what was noted before, or `None` when locked.
+    pub fn set_key_needed(&self, needed: bool) -> Option<bool> {
         let mut unlocked = self.0.unlocked.lock().unwrap();
-        let needed = &mut unlocked.as_mut()?.key_needed;
-        let before = *needed;
-        change(needed);
-        Some((before, *needed))
+        Some(std::mem::replace(&mut unlocked.as_mut()?.key_needed, needed))
     }
 }

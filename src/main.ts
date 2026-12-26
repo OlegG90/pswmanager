@@ -2,7 +2,7 @@ import { DEFAULT_ICON, glyphIcon } from './glyphs'
 import { siteIconCache } from './site-icons'
 import { listen } from '@tauri-apps/api/event'
 import { getVersion } from '@tauri-apps/api/app'
-import { api, isPasskeyField, OTP, PASSWORD, URL_FIELD, USERNAME, type Attachment, type BrowserAssociate, type BrowserPasskeyGet, type BrowserPasskeyRegister, type BrowserUpdate, type DatabaseInfo, type EntryData, type Version, type DiskChange, type Entry, type EntryDetail, type KeyNeeded, type Listing, type ListSort, type Saved, type Status, type SyncStatus } from './api'
+import { api, isPasskeyField, OTP, PASSWORD, URL_FIELD, USERNAME, type Attachment, type BrowserAssociate, type BrowserPasskeyGet, type BrowserPasskeyRegister, type BrowserUpdate, type DatabaseInfo, type EntryData, type Version, type DiskChange, type Entry, type EntryDetail, type Listing, type ListSort, type Saved, type Status, type SyncStatus } from './api'
 import { button, el } from './dom'
 import { changedElsewhere, closeEditor, editorKey, isEditing, leaveEditor, openEditor } from './editor'
 import { closeMenus, contextMenu, menuButton, type MenuItem } from './menu'
@@ -13,7 +13,7 @@ import { ask, askText, choose, isAsking } from './modal'
 import { formatChanged, formatDate, formatDateTime, formatSize, labelOf, passkeyAsOne, passkeyShown, splitCode, titleOf } from './entry-text'
 import { actionFor, type Action } from './keys'
 import { ALL, editable, expiry, FAVORITE, GROUPS, inTrash, isTemplate, sameFilter, search, tagsOf, TEMPLATES, TRASH, UNTAGGED, type Filter } from './search'
-import { renderSettings, settingsTab, showSettingsTab, SETTINGS_TABS, type SettingsTab } from './settings'
+import { renderSettings, settingsTab, showSettingsTab, showSyncInSettings, SETTINGS_TABS, type SettingsTab } from './settings'
 import { showShortcuts } from './shortcuts'
 import { answerAssociate, answerPasskeyGet, answerPasskeyRegister, answerUpdate, expire } from './browser'
 import { renderChoose } from './choose'
@@ -27,6 +27,7 @@ import { TIDY_HINT, TIDY_LABEL, tidyQuestion } from './file-import-parts'
 import { renderGauthImport } from './gauth-import'
 import { renderExport } from './file-export'
 import { enterOtherKey } from './other-key'
+import { agreeToEveryService, settle } from './services'
 import { isCancelled } from './invoke'
 import { panes, screenState, type Tool } from './screens'
 import type { Choice } from './selection'
@@ -63,13 +64,10 @@ const siteIcons = siteIconCache(api.icon, (host, icon) => {
 
 // ---------------------------------------------------------------- unlock
 
-const SYNC_KINDS = { folder: 'Synced with a folder', dropbox: 'Synced with Dropbox', google: 'Synced with Google Drive', onedrive: 'Synced with OneDrive', webdav: 'Synced with WebDAV' }
-
 function showStatus(status: Status) {
   const synced = status.syncedWith
-  $('database-kind').textContent = status.syncKind ? SYNC_KINDS[status.syncKind] : 'Local file'
-  $('database-path').textContent = synced ?? status.database ?? ''
-  $('database-path').title = synced ? `Local file: ${status.database}` : (status.database ?? '')
+  $('database-kind').textContent = synced ? `Synced with ${synced}` : 'Local file'
+  $('database-path').textContent = $('database-path').title = status.database ?? ''
   // With more than one database, a list picks which one opens.
   const select = $<HTMLSelectElement>('database-select')
   select.hidden = status.databases.length < 2
@@ -204,7 +202,8 @@ function showVault(next: Listing) {
   screens.unlock()
   render()
   api.keyNeeded().then(showKeyNeeded, () => {})
-  api.syncStatus().then(showSyncStatus, () => {})
+  // Which database goes where, once after the update, before what a service asks.
+  agreeToEveryService().catch((e) => notify(String(e))).finally(() => api.syncStatus().then(showSyncStatus, () => {}))
   searchInput.value = ''
   fillSidebar()
   refresh()
@@ -1097,22 +1096,46 @@ function showSyncStatus(status: SyncStatus) {
   line.classList.toggle('problem', status.problem && !status.busy)
   const button = $<HTMLButtonElement>('sync-button')
   button.disabled = !status.remote || status.busy
-  button.title = status.remote ? 'Sync now' : 'Sync is not set up: Settings → Sync'
+  button.title = status.remote ? 'Sync now' : 'This database syncs with no service: Settings → Sync'
+  showSyncInSettings(status)
+  void askAboutServices(status)
 }
 
-/** The *Enter key…* button while a copy needs a key, and the dialog the first time. */
-function showKeyNeeded({ local, remote }: KeyNeeded) {
-  screens.keyNeeded(local ? 'the file on this PC' : remote ? 'the remote file' : null)
-  $('key-button').hidden = !screens.keyNeededFor
-  askForOtherKey()
+const busyAsking = () => isAsking() || isEditing()
+
+let askingAboutServices = false
+
+/** Asks about the files met in services that wait for the person, each once
+ *  per unlock; after that, *Settings → Sync* has the buttons. */
+async function askAboutServices({ services, syncName, busy }: SyncStatus) {
+  // What the sync finds comes with its end; the app keeps one question at a time.
+  if (busy || askingAboutServices) return
+  askingAboutServices = true
+  for (const { service, title, needs } of services) {
+    if (needs !== 'key' && needs !== 'decision') continue
+    if (!screens.askAbout(`service ${JSON.stringify(service)}`, busyAsking())) continue
+    try {
+      const said = await settle(api.askAboutService(service), { title, syncName: syncName ?? '' }, () => screens.mayAsk(busyAsking()))
+      if (said) notify(said, 10)
+    } catch (e) {
+      if (screens.unlocked) notify(String(e), 6)
+    }
+  }
+  askingAboutServices = false
 }
 
-/** Asks for the key another device changed a copy to, in a dialog once per
- *  unlock unless `again` (the button). */
+/** The *Enter key…* button while the file on this PC needs a key, and the dialog the first time. */
+function showKeyNeeded(needed: boolean) {
+  screens.setKeyNeeded(needed)
+  $('key-button').hidden = !needed
+  void askForOtherKey()
+}
+
+/** Asks for the key another device changed the file on this PC to, in a
+ *  dialog once per unlock unless `again` (the button). */
 async function askForOtherKey(again = false) {
-  const copy = screens.askForKey(again, isAsking() || isEditing())
   // The app tells the window what the key given changed (`key-needed`).
-  if (copy && (await enterOtherKey(copy))) notify('Read with the key given')
+  if (screens.askForKey(again, busyAsking()) && (await enterOtherKey())) notify('Read with the key given')
 }
 
 /** The file changed on disk and was read again: show the new state in place. */
@@ -1381,6 +1404,7 @@ $('new-entry').addEventListener('click', afterLeavingEditor(newEntry))
 $('empty-trash').addEventListener('click', afterLeavingEditor(() => deleteForGood()))
 $('starter-templates').addEventListener('click', afterLeavingEditor(addStarterTemplates))
 $('sync-button').addEventListener('click', () => api.syncNow().catch((e) => notify(String(e))))
+$('sync-status').addEventListener('click', afterLeavingEditor(() => openSettings('sync')))
 $('key-button').addEventListener('click', () => askForOtherKey(true))
 $('shortcuts-button').addEventListener('click', showShortcuts)
 
@@ -1556,8 +1580,8 @@ listen<DiskChange>('database-changed', (e) => showDiskChange(e.payload))
 listen<string>('browser-saved', (e) => showSavedFromBrowser(e.payload))
 listen<string>('database-error', (e) => notify(e.payload, 10))
 listen<SyncStatus>('sync-status', (e) => showSyncStatus(e.payload))
-// A copy opens with a key this device does not know, or no longer does.
-listen<KeyNeeded>('key-needed', (e) => showKeyNeeded(e.payload))
+// The file on this PC opens with a key this device does not know, or no longer does.
+listen<boolean>('key-needed', (e) => showKeyNeeded(e.payload))
 listen('window-shown', () => {
   if (screens.pageOpen) return
   if (screens.unlocked) searchInput.focus()

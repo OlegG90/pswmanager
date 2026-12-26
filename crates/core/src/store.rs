@@ -18,10 +18,13 @@ pub struct State {
     pub settings: Map<String, Value>,
     /// The databases the app knows.
     pub databases: Vec<Known>,
-    /// The services the app is connected to, in the order they were. Until
-    /// services are connected apart from databases, those the databases sync
-    /// with ([State::keep_services]).
+    /// The services the app is connected to, in the order they were; without
+    /// `every_service`, those the databases sync with ([State::keep_services]).
     pub services: Vec<Service>,
+    /// Every database is kept in every service ([crate::services]): the person
+    /// agreed to it, or there was nothing to ask. A service then stays
+    /// connected when no database uses it.
+    pub every_service: bool,
     /// The file of the one the unlock screen opens.
     pub current: Option<PathBuf>,
     pub window: Option<WindowGeometry>,
@@ -160,6 +163,16 @@ impl Known {
     /// Every remote file it has, also while its sync is off.
     pub fn remotes(&self) -> &[Remote] {
         &self.remotes
+    }
+
+    /// Its file in `service`, when it has joined it.
+    pub fn file_in(&self, service: &Service) -> Option<&Location> {
+        self.remotes.iter().map(|r| &r.location).find(|l| l.service().as_ref() == Some(service))
+    }
+
+    /// Whether `service` is the folder its own file is in, which it cannot sync with.
+    pub(crate) fn lives_in(&self, service: &Service) -> bool {
+        matches!(service, Service::Folder { path } if self.file.parent().is_some_and(|own| same_file(own, path)))
     }
 
     pub(crate) fn remotes_mut(&mut self) -> &mut [Remote] {
@@ -318,6 +331,18 @@ impl State {
         }
     }
 
+    /// Forgets `service` for every database; the files they had there.
+    pub(crate) fn disconnect(&mut self, service: &Service) -> Vec<(PathBuf, Location)> {
+        self.services.retain(|s| s != service);
+        let mut left = Vec::new();
+        for known in &mut self.databases {
+            let (there, others) = std::mem::take(&mut known.remotes).into_iter().partition::<Vec<_>, _>(|r| r.location.service().as_ref() == Some(service));
+            known.remotes = others;
+            left.extend(there.into_iter().map(|r| (known.file.clone(), r.location)));
+        }
+        left
+    }
+
     /// Forgets `file`; the next database in the list becomes current.
     pub fn remove(&mut self, file: &Path) {
         self.databases.retain(|d| d.file != file);
@@ -326,11 +351,11 @@ impl State {
         }
     }
 
-    /// Keeps the services those the databases sync with, as long as a database
-    /// is what connects one and leaves it.
+    /// Keeps the services the databases sync with among the connected ones, and
+    /// those alone until services are connected apart from databases.
     fn keep_services(&mut self) {
         let used: Vec<Service> = self.databases.iter().flat_map(|d| &d.remotes).filter_map(|r| r.location.service()).collect();
-        self.services.retain(|s| used.contains(s));
+        self.services.retain(|s| self.every_service || used.contains(s));
         for service in used {
             if !self.services.contains(&service) {
                 self.services.push(service);

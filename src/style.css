@@ -715,8 +715,14 @@ input[type='range']:focus-visible {
   justify-content: flex-end;
 }
 
-#sync-status {
+#sync-line {
   max-width: 30%;
+  min-width: 0;
+}
+
+#sync-status {
+  display: block;
+  max-width: 100%;
   padding: 0 6px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1997,6 +2003,67 @@ dialog.modal.form {
   margin-bottom: 12px;
 }
 
+/* A dialog whose message is its title. */
+.modal.titled > p:first-child {
+  margin-bottom: 8px;
+  font: 600 20px/28px var(--font-display);
+}
+
+.modal .buttons .aside {
+  margin-right: auto;
+}
+
+/* The two files a service's question is about, side by side. */
+.file-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.file-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px;
+  border: 1px solid var(--color-stroke);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.file-card .hint {
+  font-size: 12px;
+  color: var(--color-text-2);
+}
+
+.file-card .tag {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-accent);
+}
+
+.answers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.modal table.plan {
+  width: 100%;
+  table-layout: fixed;
+  margin-bottom: 16px;
+  border-collapse: collapse;
+}
+
+.modal table.plan :is(th, td) {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-stroke);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
 /* Keyboard shortcuts: by group, the keys in a column beside what they do. */
 dialog.modal.shortcuts {
   width: min(580px, 92vw);
@@ -2255,6 +2322,54 @@ ul.type-choices {
   line-height: 16px;
   color: var(--color-text-2);
   overflow-wrap: anywhere;
+}
+
+/* A connected service: a dot for how it stands, its name and status, its buttons. */
+.setting.service {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+/* A folder's path may be long: it breaks anywhere, and the buttons go below it. */
+.setting.service > div {
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.setting.service .sync-control {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.standing {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-warn);
+}
+
+.standing.good {
+  background: var(--color-good);
+}
+
+.standing.bad {
+  background: var(--color-danger);
+}
+
+.setting .hint.waiting {
+  color: var(--color-warn);
+}
+
+.setting .hint.bad {
+  color: var(--color-danger);
+}
+
+.service-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .setting select {

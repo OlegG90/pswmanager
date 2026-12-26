@@ -225,7 +225,7 @@ connected. **Remove…** cuts it off; it has to connect again.
 | Situation | What happens | What to do |
 |---|---|---|
 | **Signing in to Dropbox, OneDrive or Google Drive** | Your browser opens the store's own sign-in page. PswManager never sees your cloud password; it gets access only to its own folder there. | Sign in on the real page of the store and allow access. You can close the browser tab afterwards. |
-| *Sign in to Dropbox again* (in the sync status) | The store's sign-in ran out. Your changes wait on this PC. | Click it and sign in again. |
+| *Dropbox: sign in again* (in the sync status) | The store's sign-in ran out. Your changes wait on this PC; the other services go on. | Click it, then **Sign in** beside the store. |
 | **The key changed on another device** | You changed the master password on the phone (or in another app), and the PC still knows the old one. | Type the new master password when asked. *Not now* lets you go on; your changes wait until you give the key. |
 | **Site icons** | The app downloads each site's icon, like a browser does, only over https and only by the site's name — never your user name or anything else from the entry. | Nothing. To stop it, turn off *Settings → Window → Download site icons*. |
 | **Check for updates** (*Settings → About*) | Only when you press it, the app asks GitHub for the latest version. It downloads nothing by itself. | If a new version is out, **Open the release**, download it and replace your old `.exe`. |
@@ -233,21 +233,30 @@ connected. **Remove…** cuts it off; it has to connect again.
 
 ## 11. Sync with your phone and other PCs
 
-To use the same database on several devices, sync it with a store: Dropbox, OneDrive, Google Drive, or a
-network folder.
+To use your databases on several devices, connect one or more services: Dropbox, OneDrive, Google Drive, a
+WebDAV server or a network folder. **Every database is kept in every service you connect**, so if one is out of
+reach, the others still have your changes.
 
-- **Set it up**: *Settings → Sync* → **Upload…** (put this database into a store as a new file) or
-  **Link…** (sync with a file already in a store). If both files differ, the app asks: **Merge both**
-  (usually the right choice), **Use the remote file** or **Keep this file**.
+- **Set it up**: *Settings → Sync* → **Connect a service…**, then sign in or pick a folder. The open database goes
+  there at once, the others when you next unlock them.
+- **The first time after an update** from a version that synced each database with one store, the app shows which
+  database will go where. **Start** begins; **Later** changes nothing and asks again at the next unlock.
+- **Keep a database out**: turn off **Sync this database** in *Settings → Sync* while it is chosen.
+- **The file there has another password**: enter it, and the two are merged. If you don't know it, you can only
+  replace that file; a copy of it stays on this PC.
+- **Another database is there under the same name**: choose **Merge both**, or replace one of the two. The one replaced
+  is kept beside your database as `….replaced-….kdbx`; delete it yourself when you no longer need it. *Not now* leaves that
+  service waiting; **Decide…** in *Settings → Sync* asks again.
+- **Your database has another file name there**: **Choose another file…** beside the service joins the two.
 - **When it syncs**: when you unlock, about 10 seconds after a change, when you hide the window, when you
   lock or quit, every 5 minutes while unlocked (*Check for remote changes* in *Settings → Sync*), and when
   you press **Sync now** (in the window or the tray menu).
-- **The status** next to the Sync button says what happened: *Synced 12:04*, *Syncing…*, *Changes waiting —
-  offline*, *Merged 3 entries from Dropbox*…
+- **The status** next to the Sync button says what happened: *Synced 12:04*, *Syncing…*, *Synced with 2 of 3 — Folder
+  Passwords offline*, *Changes waiting — offline*… Click it to see each service.
 - **Offline** is fine: you keep working, and the changes go up the next time.
 - **Conflicts**: if you edited on two devices, the newer change of each entry wins and the other goes into
   the entry's history, so nothing is lost.
-- **Stop syncing** keeps the database as a plain file on this PC; the file in the store is left alone.
+- **Disconnect…** stops syncing with a service, for all databases, and signs out of it. The files there and on this PC stay.
 
 The app also keeps a `.bak` copy of the file beside it before each save, and a copy of the remote file (`.dropbox.remote.bak`, `.folder.remote.bak`…) before each
 merge.
@@ -281,9 +290,9 @@ All in the sidebar under **Tools**.
 | **General** | when to lock, Windows Hello, how long copied values stay, Auto-Type, the browser extension |
 | **Window** | light or dark theme, the show/hide hotkey, start with Windows, site icons |
 | **Database** | the database's name and description, the default user name, how much history to keep, **change the master password or key file**, the encryption, connected browser extensions |
-| **Sync** | *Upload…* / *Link…* or *Stop syncing*, how often to check for remote changes |
+| **Sync** | whether this database syncs, the connected services with their status, *Connect a service…*, *Disconnect…*, how often to check for remote changes |
 | **Backup** | a backup folder and how often (every 2, 7 or 30 days); *Backup now* |
-| **Modules** | turn off a cloud store you don't use (Dropbox, Google Drive, OneDrive): it is no longer offered for syncing. A store a database syncs with can't be turned off until it stops syncing there; a folder is always there |
+| **Modules** | turn off a cloud store you don't use (Dropbox, Google Drive, OneDrive): it is no longer offered for syncing. A connected store can't be turned off until you disconnect it; a folder is always there |
 | **About** | the version, *Check for updates*, the source code on GitHub |
 
 What is on the **Database** tab is kept inside the database file, so KeePassXC and the phone see it too.
@@ -335,7 +344,7 @@ The app needs Android 10 or newer. It is not on Google Play.
 
 **A cloud store.** The app sees only **its own folder** there: `Apps/PswManager Sync` in Dropbox,
 `Apps/PswManager` in OneDrive, `PswManager` in Google Drive. To use the PC's database on the phone, upload
-it from the PC first (*Settings → Sync → Upload…* on Windows). After you pick the file, the app asks
+it from the PC first (*Settings → Sync → Connect a service…* on Windows). After you pick the file, the app asks
 **where to keep it on this phone**: a folder for a **visible copy** (see below) and a file name. The file
 is downloaded and sync is on from the start.
 

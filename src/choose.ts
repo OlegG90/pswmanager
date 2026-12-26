@@ -1,5 +1,5 @@
 import { api, type Cloud, type Status } from './api'
-import { button, busyButton, el, enterPresses, errorLine } from './dom'
+import { button, busyButton, el, enterPresses, errorLine, radioCard } from './dom'
 import { askText, beforeExtension, choose } from './modal'
 import { createDatabase } from './new-database'
 import { signInTo } from './sync-setup'
@@ -8,7 +8,7 @@ type Source = 'new' | 'local' | 'folder' | Cloud
 
 const SOURCES: [Source, string, string][] = [
   ['new', 'Create a new database', 'An empty KeePass file where you choose, with a master password and / or a key file.'],
-  ['local', 'Open a local file', 'A .kdbx on this PC, a USB drive, or a folder another program syncs. PswManager does not sync it.'],
+  ['local', 'Open a local file', 'A .kdbx on this PC, a USB drive, or a folder another program syncs.'],
   ['folder', 'Open from a folder', 'A file on a LAN share such as a NAS: copied to a file on this PC that PswManager keeps in step with it.'],
   ['dropbox', 'Open from Dropbox', 'Sign in; pick a file in Apps/PswManager Sync. It is copied to a file on this PC that stays in step with it.'],
   ['google', 'Open from Google Drive', 'Sign in; pick a file in the PswManager folder of your Drive. PswManager sees only the files it put there.'],
@@ -36,20 +36,20 @@ export interface ChooseOptions {
 async function syncWithCloud(cloud: Cloud, waiting: HTMLElement): Promise<Status | null> {
   const { where } = CLOUDS[cloud]
   try {
-    const offer = await signInTo(cloud, waiting)
-    if (!offer) {
+    const files = await signInTo(cloud, waiting)
+    if (!files) {
       await api.cancelCloud(cloud)
       return null
     }
-    if (!offer.files.length) {
-      throw new Error(`There is no .kdbx file in ${where}: to put a database there, open it and use Settings → Sync → Upload`)
+    if (!files.length) {
+      throw new Error(`There is no .kdbx file in ${where}: to put a database there, open it and use Settings → Sync → Connect a service`)
     }
-    const picked = await choose(`Which database in ${where} should this PC open?`, offer.files.map((file) => file.name))
+    const picked = await choose(`Which database in ${where} should this PC open?`, files.map((file) => file.name))
     if (picked === null) {
       await api.cancelCloud(cloud)
       return null
     }
-    const file = offer.files[picked]
+    const file = files[picked]
     // Opened from the store: the user chooses where its file goes on this PC.
     const local = await api.pickNewFile(file.name)
     if (!local) {
@@ -87,12 +87,11 @@ export function renderChoose(container: HTMLElement, status: Status, options: Ch
   }, error.show, 'primary')
 
   const sources = SOURCES.map(([value, title, hint]) => {
-    const radio = el('input', { type: 'radio', name: 'source', value, checked: value === source })
+    const { card, radio } = radioCard('source', value, value === source, title, hint)
     radio.addEventListener('change', () => (source = value))
     // Enter continues; consumed, so the unlock screen that follows does not see it as a submit.
     enterPresses(next, radio)
-    return el('label', { className: 'source' }, radio, el('span', { className: 'dot' }),
-      el('span', { className: 'text' }, el('span', { className: 'title' }, title), el('span', { className: 'hint' }, hint)))
+    return card
   })
   // A store turned off in Settings › Modules is not offered (#412); were it
   // the one chosen, opening a local file is chosen instead. The core refuses
@@ -144,7 +143,8 @@ export function renderChoose(container: HTMLElement, status: Status, options: Ch
       el('span', { className: 'kicker' }, first ? 'First run' : 'Database'),
       el('h1', {}, first ? 'Choose your database' : 'Add a database'),
       el('p', { className: 'muted' },
-        'Each database is a KeePass (KDBX 4) file on this PC; the unlock screen switches between the ones added here.')),
+        'Each database is a KeePass (KDBX 4) file on this PC; the unlock screen switches between the ones added here. ' +
+        'Each is kept in every service connected in Settings → Sync; opening one from a store connects that store.')),
     el('div', { className: 'sources', role: 'radiogroup', ariaLabel: 'Where the database lives' }, ...sources),
     ...remove,
     error.line,

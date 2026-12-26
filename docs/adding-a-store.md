@@ -3,7 +3,7 @@
 A *store* is where a synced database lives besides this device: a LAN folder or a NAS, Dropbox,
 Google Drive, OneDrive, or a platform document (Android). Each store is an in-tree module — a
 [StorePlugin] behind a registry, compiled in. A cloud store can be turned off in the settings screen
-(`optional`, the default), except while a database syncs with it; a folder and a platform document
+(`optional`, the default), except while the app syncs with it; a folder and a platform document
 cannot (`optional` false): they are how the app reaches a file at all, with no connection of their own. Nothing is loaded at
 runtime: adding a store is a code change that goes through the normal branch + PR workflow, with the
 same tests and the same security review as any other change.
@@ -22,8 +22,8 @@ core (`crates/core`), and the store's network code lives in the core beside the 
    `GooglePlugin`, `OneDrivePlugin`, `DocumentPlugin`) each implement `StorePlugin`: `id`, `title`,
    `hint`, `needs_network`, `list`, `create`, `open`, `provider`, `describe`, `name`, and
    `optional` where it cannot be turned off. A new store adds one
-   plugin and registers it in `store_plugins()`, in the order the sync setup should offer it. The
-   `title` and `hint` are what the settings and the sync setup show — the single source, kept in the
+   plugin and registers it in `store_plugins()`, in the order the apps should offer it. The
+   `title` and `hint` are what the settings and the lists of stores show — the single source, kept in the
    core, with no copy in the frontend.
 
 3. **Where a synced file lives.** [Location] is the serialized form the state file keeps. A new store
@@ -31,9 +31,11 @@ core (`crates/core`), and the store's network code lives in the core beside the 
    the existing variants show the pattern. The state file is read by every released copy, so a variant
    is added, never renamed or reshaped, and old variants keep reading.
 
-4. **The UI.** Windows' sync setup and choose screen list the stores from the registry
+4. **The UI.** Windows' **Connect a service…** and choose screen list the stores from the registry
    (`modules::list`, kind `stores`): the label and hint are the plugin's; `src/sync-setup.ts`
-   (`STORE_CLOUDS`) only maps a store's id to the command that signs in to it. Android's first run and
+   (`STORE_CLOUDS`) only maps a store's id to the command that signs in to it. A connected store is a
+   [Service] (`remote.rs`): a new cloud is a `Cloud` variant, and the joining, the status and the
+   questions (`services.rs`, `join.rs`) then work with it as they are. Android's first run and
    Sync tab keep their own table (`STORES` in `apps/android/ui/src/sync.ts`: the name and the app's
    folder in the store, for the phone's longer texts) and leave out a store turned off. Settings ›
    Modules lists the cloud stores from the registry on both apps (`src/modules-settings.ts`). A new

@@ -927,7 +927,8 @@ moments the app **compares** it with the remote file and decides what to do. The
 the last sync did.
 
 **Stores:** a LAN folder (`\\server\share\…`, e.g. a NAS), a WebDAV server (a NAS reached from anywhere),
-Dropbox, OneDrive, Google Drive. One remote file per database; each person uses their own account.
+Dropbox, OneDrive, Google Drive. Each person uses their own account. This section says how a database and its file
+in one store are kept in step; *Syncing with every connected service* below says how a database is kept in several.
 
 **What the app remembers** (in the state file): where the remote file is, the remote revision it last
 synced with (Dropbox `rev`, OneDrive `eTag`, Google Drive `version`, a WebDAV file's `ETag`, a LAN file's
@@ -991,14 +992,13 @@ working copy has changed since that sync.
 | The window is hidden to the tray | yes |
 | Lock (by hand, after inactivity, Windows lock) | an upload only: the key is dropped at once, so a merge waits for the next unlock |
 | Quit | an upload only, waiting at most 10 s; what did not go up is synced at the next start |
-| **Sync now** (a button in the window, an item in the tray menu) | yes; while the database has no remote store the button is disabled and says sync is set up in *Settings → Sync* (#226) |
+| **Sync now** (a button in the window, an item in the tray menu) | yes; while the database syncs with no service the button is disabled and names *Settings → Sync* (#226) |
 | While unlocked | the remote revision is checked every 5 min (1–60, or off); the file is downloaded only when it changed |
 
 - **Offline:** everything works on the working copy; the status says changes are waiting, and the next
   sync moment sends them.
-- **Status** in the window and the tray tooltip: *Synced 12:04*, *Syncing…*, *Changes waiting — offline*,
-  *Merged 3 entries from Dropbox*, *Sign in to Dropbox again*, or the error. A sync error never blocks
-  reading or editing.
+- **Status** in the window and the tray tooltip: *Syncing…*, or what the last sync did (*Status* below). A sync
+  error never blocks reading or editing.
 
 **Connecting a cloud account:**
 
@@ -1032,8 +1032,8 @@ working copy has changed since that sync.
   is given at build time as `PSWM_GOOGLE_CLIENT_SECRET`; a build without it offers no Google Drive. While
   the Google app is in testing, Google asks to sign in again every 7 days; the status says so and the
   changes wait meanwhile.
-- One account per store: databases synced with the same store share its sign-in. A store's account is
-  signed out when no database in the list uses it any more.
+- One account per store: every database uses the same sign-in. A store's account is signed out when the store is
+  disconnected (*Disconnect…*), or when connecting it or opening a database from it is given up on the way.
 - **WebDAV**: one folder on one server for the app, like a cloud's app folder — its address
   (`https://nas.local:5006/PswManager`), a user name and a password, entered in a form instead of the
   browser. They are kept together in the Windows Credential Manager (the Android Keystore on the phone), and
@@ -1041,7 +1041,7 @@ working copy has changed since that sync.
   folder that is not there yet lists as empty, and the first upload makes it).
   The folder's name may have spaces and letters beyond ASCII, typed as they are or escaped (`My Sync`,
   `My%20Sync`).
-  The databases are the `.kdbx` files in that folder; **Open from WebDAV**, **Upload** and **Link** work as
+  The databases are the `.kdbx` files in that folder; **Open from WebDAV** and **Connect a service…** work as
   for a cloud. It is reached through [SyncKit](https://github.com/OlegG90/synckit)'s WebDAV store: an
   upload is a `PUT` the server refuses unless the file is still at the `ETag` the last sync saw
   (`If-None-Match: *` for a new file), and a file's strong `ETag` is read first, so an unchanged file is not
@@ -1051,24 +1051,13 @@ working copy has changed since that sync.
   Tailscale (a private address, a single-label or `.local` / `.lan` name, `100.64.0.0/10`, `*.ts.net`),
   where `http://` is allowed and the form says the password then travels in the clear. A server with a
   self-signed certificate is refused (a real one: `tailscale cert`, Let's Encrypt). A password that
-  changed on the server makes the sync ask to connect again: *Settings → Sync → Connect…* on Windows, the
-  sync sheet's *Sign in* on the phone. The form starts from the address and user name kept, so another
-  folder or login replaces them; its *Disconnect* forgets them, refused while a database syncs with the
-  server.
+  changed on the server makes the sync ask to connect again: *Sign in* on the server's row in
+  *Settings → Sync* on Windows, the sync sheet's *Sign in* on the phone. The form starts from the address and user
+  name kept, so another folder or login replaces them; *Disconnect…* forgets them.
 
-**Setting up sync for a database** (*Settings → Sync*, for the open database; opening a database from a
-store sets it up too):
+**The stores and SyncKit:**
 
-- **Upload to a store**: creates a new file there from this database (Dropbox's app folder, OneDrive's
-  app folder, Google Drive's PswManager folder, the WebDAV folder, a file in a LAN folder) and syncs with it. It never replaces a file already there.
-- **Link to an existing remote file**: pick a file in the store. When it and the local file differ, the
-  app asks what to do: **Merge both** (the usual KeePass merge, then upload), **Use the remote file** (it
-  replaces the local file; the local one is kept as `<name>.kdbx.bak`), or **Keep the local file** (it
-  replaces the remote file; the remote one is kept as `<name>.kdbx.<service>.remote.bak`). Linking never happens
-  silently.
-- **Stop syncing**: the database stays where it is, as a plain local file; the remote file is left alone.
-  Refused while the local file has changes the remote file lacks — unlocking syncs them first.
-- A LAN folder needs no account; the file in it is picked with the file dialog. It is reached through
+- A LAN folder needs no account; it is picked with the folder dialog. It is reached through
   [SyncKit](https://github.com/OlegG90/synckit)'s folder store, as WebDAV, the clouds and Android's documents are
   through its others. The file is replaced through a temporary file in a `.synckit-tmp-<random>` folder beside
   it, each write's own (removed again after it), and only after its content is checked to be what the last sync left there. A folder that cannot be reached (a share that is offline,
@@ -1091,15 +1080,10 @@ store sets it up too):
 change made in Keepass2Android must merge back without loss — for a local file and through each supported
 store. This is checked before every release.
 
-### Syncing with every connected service (planned)
+### Syncing with every connected service
 
-**Not in the app yet.** The app syncs a database with one store, as described above. This section says what
-replaces that, and wins over it where they differ; when it is built, the two become one. The screens are in
-[design/sync-every-service.html](design/sync-every-service.html). The core has it all but the status and the
-settings: it syncs a database with every remote file it has, and joins one with a service. The apps do not call
-the joining yet, so no database has more than one remote file. What they have already: a remote file that is
-another database is not merged or taken by a sync, whose status says so. Linking to it again (*Stop syncing*,
-then *Merge*, *Use the remote file* or *Keep this file*) is the answer until the question has its screen.
+On Windows. The phone still syncs a database with one store (`spec-android.md`); the core is shared and has it all.
+The screens were designed in [design/sync-every-service.html](design/sync-every-service.html).
 
 **Every database syncs with every connected service**, at the moments in *When it syncs*. A service is a
 place that holds databases for the app: a cloud account, the WebDAV folder, a LAN folder (any number of
@@ -1116,7 +1100,11 @@ the others.
   take a name in use does not sync, and says so, until *Rename file…* gives it another. Two that already sync
   under one name in different stores each go on with their own store, and join no other service until one is
   renamed: that one then goes up under its new name, and the file of the old name is asked about as below.
-- **Sync this database** (on by default) keeps one database out of it: its files in the services stay as they are.
+- **Sync this database** (on by default), turned off, keeps one database out of it: its files in the services stay as
+  they are.
+- **The folder a database's own file is in** is no service for that database, only for the others. That file is
+  watched for other programs' changes also while the database syncs.
+- **Opening a database from a store** (*Open from Dropbox*, *Open from a folder*) connects that store, or that folder.
 
 **Joining a service.** The first time a database meets a service (the service was connected, or the database
 added), and only while the database is unlocked, the app looks there for the file of its sync name. Until the
@@ -1149,7 +1137,12 @@ question a row asks is answered, nothing is written to that service; the others 
 - The name is looked for exactly, then in another letter case, as some services find it.
 - **The key is not known:** *Not now* leaves the service waiting, with *Enter key…* beside its status. *I don't know
   it…* says what is left: the file can still be replaced by this device's database, but not merged or taken; one
-  that cannot be read never replaces the local file.
+  that cannot be read never replaces the local file. The window asks by itself once per unlock for each service, not over
+  the editor or the settings; after that the buttons in *Settings → Sync* ask (*Enter key…*, *Decide…*). A question waits
+  only while the database is unlocked: locking forgets it, and the key given for it.
+- **A key given** is tried on the file it was asked for; a service on yet another key asks for its own.
+- **A file that waits for an answer** is not downloaded again while it stays as it was. *Sync now* and an unlock read it
+  again.
 - **Which one is older:** once both are open, by their newest change. While the other file cannot be opened, by
   its date in the service, when the service gives one (SyncKit's listings do not yet); with neither, the app says
   that it cannot tell and suggests nothing. The person always sees both files and can choose the other way.
@@ -1179,8 +1172,9 @@ question a row asks is answered, nothing is written to that service; the others 
 - **Two equal versions** are settled by their hash, as for one store (above): devices that reached different
   services make them.
 - **A key change** goes to every service. One out of reach keeps the file on the old key, which the old password
-  still opens, until it is reached; its status says that the new key is not there yet. The key can be changed as
-  long as one service synced first and none has a file on a key not known here. Unlocking a locked device with a
+  still opens, until it is reached; its status says that changes wait. The key can be changed as
+  long as one service synced first and the database's file in none is on a key not known here. A file the database has not
+  joined, whatever its key, does not stand in the way. Unlocking a locked device with a
   key its copy does not open (*Locked meanwhile*) tries the changed file of each service, first one that has
   every change made here; only a change that no service has makes it wait for the old key.
 - **A working copy taken from one service** (by such an unlock, or downloaded again because it was gone) never
@@ -1191,24 +1185,34 @@ question a row asks is answered, nothing is written to that service; the others 
   from the others.
 - Traffic grows with the services: a change uploads the whole file to each.
 
-**Status.** The line sums the services up; clicking it opens the list with each one's own.
+**Status.** The line sums the services up, by the one that needs the person most; clicking it opens *Settings → Sync*.
+A LAN folder is called by its name: *Folder Passwords*.
 
 | Services | Status |
 |---|---|
-| all in step | *Synced 12:04* |
-| some out of reach | *Synced with 2 of 3 — NAS offline* |
-| one needs the person | *Google Drive: sign in again*, or *NAS: another database is there* |
-| none reached | *Changes waiting — offline* |
+| all in step | *Synced 12:04*, or *Merged 3 entries from Dropbox at 12:04* |
+| some out of reach | *Synced with 2 of 3 — Folder Passwords offline* |
+| one needs the person | *Google Drive: sign in again*, *WebDAV: another database is there*, *Dropbox: its file has another password* |
+| one failed | its name and the error |
+| none reached | *Changes waiting — offline*, or *Offline* when none wait |
 
-**Settings → Sync** lists the services with their status and *Sync now*, and has **Connect a service…**, which says
-that every database will be kept there. **Disconnect…** replaces *Stop syncing*: it signs out and forgets the
-service for all databases and leaves the files there; when a database has changes the service lacks, it says so
-first. A service stays connected when no database uses it. One that is connected cannot be turned off in *Modules*.
+**Settings → Sync** has *Sync this database* for the current one, and the list of services, each with its path or address
+and how the current database stands there: *Synced 12:04*, *Offline since 09:40 — changes waiting* (since this
+start of the app), *Sign in again*, *Another database is there under this name*, the error. Its buttons are *Sign in*,
+*Enter key…* or *Decide…* while it needs that, *Choose another file…* (unlocked) and *Disconnect…*.
+
+- **Connect a service…** says that every database will be kept there, then picks a folder or signs in to a store. The open
+  database goes there at once, the others when they are next unlocked.
+- **Disconnect…** asks, and names the databases with changes the service lacks. It signs out and forgets the
+  service for all databases; the files there and on this PC stay as they are.
+- A service stays connected when no database uses it. One that is connected cannot be turned off in *Modules*.
 
 **After the update** each database keeps the store it syncs with, and that store becomes a service. Before
-anything goes anywhere new, the app shows once which database will go to which service: **Start**, or **Later**,
-which leaves everything as it was and asks again at the next unlock. The state file has the services already
-(*State*); until they can be connected apart from databases, they are those the databases sync with.
+anything goes anywhere new, the app shows at the unlock which database will go to which service: **Start**, or **Later**,
+which leaves everything as it was and asks again at the next unlock. Until then *Settings → Sync* has **Start…**, and
+*Connect a service…* asks the same first. When nothing would change (every database
+is in the one service there is, say), nothing is asked. The state
+file keeps the agreement (`everyService`); without it the services are those the databases sync with, as on the phone.
 
 ## Command line
 
@@ -1311,17 +1315,17 @@ the card ones in `card.rs`), and the autofill router reads which fillers are tur
   stores only — where off has a point; the import
   and export formats stay on, as hiding one only loses a feature. A folder (and Android's platform
   document) cannot be turned off: it is how the app reaches a file at all, with no connection of its own
-  (`StorePlugin::optional`), and a setting that says otherwise is ignored. A store a database in the list
-  syncs with cannot be turned off either: its switch is disabled, saying why, and the core refuses the
-  setting until the database stops syncing there. The autofill categories are not offered on Windows: the autofill router runs on Android only,
+  (`StorePlugin::optional`), and a setting that says otherwise is ignored. A connected store, or one a
+  database in the list syncs with, cannot be turned off either: its switch is disabled, saying why, and the core refuses
+  the setting until it is disconnected (on the phone, until the database stops syncing there). The autofill categories are not offered on Windows: the autofill router runs on Android only,
   so a switch here would change nothing while Auto-Type and the browser extension go on filling.
   Disabled means absent, the same on both apps: a hidden tool is not offered; a file whose importer or
   exporter is off is refused with that said; nothing new links to a store that is off, and a database
   synced there (only with a setting kept from before a store in use could not be turned off) pauses
-  until the store is turned back on or syncing stops — its status line says the store is turned off and
+  until the store is turned back on or disconnected — its status line says the store is turned off and
   that changes wait here, never "Synced"; a filler that is off offers nothing
   and refuses, read again at each unlock on the device that autofills.
-- **Phase 2** put the sync setup's store list behind the registry too, and `docs/adding-a-store.md`
+- **Phase 2** put the list of stores behind the registry too, and `docs/adding-a-store.md`
   describes how a new store is added (a `StorePlugin` plus its `Location` variant, UI labels and specs).
   Windows' choose screen leaves out a store that is off, too. Both apps refuse a module that is off
   through the same core checks (`modules::check_importer`, `check_exporter`, `check_cloud`).

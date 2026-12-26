@@ -13,7 +13,7 @@ use crate::store::{self, Store};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
     /// Both were already the same.
     UpToDate,
@@ -29,7 +29,7 @@ pub enum Outcome {
     Paused,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SyncError {
     Offline(String),
     /// The account needs signing in again.
@@ -331,16 +331,6 @@ pub fn free_path(dir: &Path, file_name: &str, taken: &[PathBuf]) -> PathBuf {
         .expect("some name is free")
 }
 
-/// Moves a working copy out of `sync/` into the data folder, under a name
-/// no file there has yet, and returns where it went.
-pub fn keep_as_local(store: &Store, working: &Path) -> Result<PathBuf, String> {
-    let taken: Vec<PathBuf> = store.read(|s| s.databases.iter().map(|d| d.file.clone()).collect());
-    let name = working.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let target = free_path(store.dir(), &name, &taken);
-    fs::rename(working, &target).map_err(|e| format!("Cannot keep the working copy: {e}"))?;
-    Ok(target)
-}
-
 /// What [take_remote_with_key] found.
 #[derive(Debug, PartialEq)]
 pub enum RemoteKey {
@@ -462,6 +452,15 @@ pub fn ensure_working_copy(store: &Store) -> Result<(), String> {
     Err(failure)
 }
 
+/// "Merged 3 entries", for a merge that changed these.
+pub(crate) fn merged_entries(changed: &[String]) -> String {
+    match changed.len() {
+        0 => "Merged changes".into(),
+        1 => "Merged 1 entry".into(),
+        n => format!("Merged {n} entries"),
+    }
+}
+
 /// What a sync with the file at `location` did, for the window's status line,
 /// and whether it is a problem (offline, an error).
 pub(crate) fn describe(store: &Store, location: &Location, result: &Result<Outcome, SyncError>) -> (String, bool) {
@@ -469,11 +468,7 @@ pub(crate) fn describe(store: &Store, location: &Location, result: &Result<Outco
     let waiting = || store.read(|s| s.current().is_some_and(|d| behind(d).contains(location)));
     let time = chrono::Local::now().format("%H:%M");
     match result {
-        Ok(Outcome::Merged(changed)) if !changed.is_empty() => {
-            let entries = if changed.len() == 1 { "1 entry".to_string() } else { format!("{} entries", changed.len()) };
-            (format!("Merged {entries} from {name} at {time}"), false)
-        }
-        Ok(Outcome::Merged(_)) => (format!("Merged with {name} at {time}"), false),
+        Ok(Outcome::Merged(changed)) => (format!("{} from {name} at {time}", merged_entries(changed)), false),
         Ok(Outcome::WaitingForUnlock) => (format!("Changes in {name} are merged at the next unlock"), false),
         // Never "Synced": nothing went to the store, and the user should see it.
         Ok(Outcome::Paused) => {
@@ -994,16 +989,6 @@ pub(crate) mod tests {
         assert!(matches!(sync(&gone, &s.store, &s.session), Err(SyncError::Offline(_))));
         assert!(has_pending(&s.store));
         assert_eq!(s.sync(), Ok(Outcome::Uploaded));
-    }
-
-    #[test]
-    fn a_working_copy_kept_as_local_leaves_sync_and_takes_a_free_name() {
-        let s = setup();
-        let working = s.store.read(|st| st.current.clone()).unwrap();
-        fs::write(s.store.dir().join("base.kdbx"), b"another").unwrap();
-        let kept = keep_as_local(&s.store, &working).unwrap();
-        assert_eq!(kept, s.store.dir().join("base (2).kdbx"));
-        assert!(!working.exists());
     }
 
     #[test]

@@ -26,7 +26,7 @@ describe('Settings › Modules, as both apps behave', () => {
   it('keeps a store in use on, saying why', () => {
     const dropbox = all[2]
     expect(switchable(dropbox)).toBe(false)
-    expect(moduleHint(dropbox)).toContain('stop syncing there')
+    expect(moduleHint(dropbox)).toContain('end that in Settings › Sync')
     // Turned off by an older setting, it can be turned back on.
     expect(switchable({ ...dropbox, enabled: false })).toBe(true)
     expect(moduleHint(all[3])).toBe("google's hint.")
