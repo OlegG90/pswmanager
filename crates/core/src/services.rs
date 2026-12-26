@@ -794,6 +794,7 @@ mod tests {
     fn another_database_there_waits_for_the_person_and_holds_up_nothing() {
         let app = connected();
         let theirs = app.put_other("test");
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // times are kept to the second
         app.device.edit_here("Mail", "changed here");
         for _ in 0..2 {
             let pass = app.sync();

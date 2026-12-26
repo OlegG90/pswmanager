@@ -705,10 +705,11 @@ mod tests {
     fn another_database_is_asked_about_and_nothing_is_written_until_then() {
         let s = two();
         let theirs = s.put_other("base.kdbx", "test");
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // times are kept to the second
         s.device.edit_here("Mail", "changed here");
         let met = other_database(s.join().unwrap());
         assert_eq!((met.theirs.name.as_str(), met.theirs.size, met.theirs.entries.is_some()), ("base.kdbx", theirs.len(), true));
-        assert!(met.is_open() && met.ours_is_older().is_some());
+        assert!(met.is_open() && met.ours_is_older() == Some(false));
         assert_eq!(s.sync().in_step(), 1);
         assert_eq!(fs::read(s.file()).unwrap(), theirs);
         assert_eq!(s.services(), 1);
