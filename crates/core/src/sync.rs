@@ -1,10 +1,10 @@
 //! Keeping the working copy and the remote file in step. At each sync the app
 //! compares both with where the last sync left them: an unchanged side takes
 //! the other's file, and when both changed they are merged. SyncKit's class A
-//! decides it ([crate::file_sync]); here are the sync state, linking, and what
-//! a sync says. Syncing with every service in turn is [crate::sync_all]'s.
+//! decides it ([crate::file_sync]); here is the sync state, with
+//! what a sync does to it. Syncing with every service in turn is [crate::sync_all]'s.
 
-use crate::dbfile::{hash_hex, same_file, remote_bak, sibling, BAK};
+use crate::dbfile::{hash_hex, same_file, sibling, BAK};
 use crate::encryption::check_header;
 use crate::identity::Identity;
 use crate::remote::{Location, Remote, RemoteError};
@@ -72,7 +72,7 @@ pub(crate) fn cannot_open(why: impl std::fmt::Display) -> SyncError {
 /// Why nothing new links to the store `location` lives in, and no sync runs
 /// through it: the store is turned off in Settings › Modules, so it is
 /// absent (#412). A database already synced there pauses, local-only, until
-/// the store is turned back on or syncing stops.
+/// the store is turned back on or it is disconnected.
 fn store_off(store: &Store, location: &Location) -> Option<String> {
     turned_off(store, location.kind(), location.name())
 }
@@ -117,6 +117,7 @@ pub(crate) fn sync(remote: &dyn Remote, store: &Store, session: &Session) -> Res
 }
 
 /// The working copy and the first remote file it is synced with, if it is.
+#[cfg(test)]
 pub(crate) fn synced(store: &Store) -> Option<(PathBuf, store::Remote)> {
     store.read(|s| {
         let current = s.current()?;
@@ -163,14 +164,26 @@ pub fn is_pending(known: &store::Known) -> bool {
     !behind(known).is_empty()
 }
 
+/// Whether a database's working copy holds something that would be lost with
+/// it: a file of its own somewhere lacks its changes, also with its sync
+/// turned off, or it has no file anywhere else.
+pub fn is_only_here(known: &store::Known) -> bool {
+    known.file.exists() && (known.remotes().is_empty() || !lacking(known, known.remotes()).is_empty())
+}
+
 /// The remote files that lack changes the database's file has (a missing
 /// file has none).
 pub fn behind(known: &store::Known) -> Vec<Location> {
-    if known.syncing().is_empty() {
+    lacking(known, known.syncing())
+}
+
+/// Those of `remotes` that lack changes the database's file has.
+fn lacking(known: &store::Known, remotes: &[store::Remote]) -> Vec<Location> {
+    if remotes.is_empty() {
         return Vec::new();
     }
     let Ok(hash) = working_hash(&known.file) else { return Vec::new() };
-    known.syncing().iter().filter(|r| r.synced.as_ref() != Some(&hash)).map(|r| r.location.clone()).collect()
+    remotes.iter().filter(|r| r.synced.as_ref() != Some(&hash)).map(|r| r.location.clone()).collect()
 }
 
 /// Adds the remote file at `location` to the list as the current database:
@@ -198,104 +211,6 @@ pub fn start(store: &Store, location: crate::remote::Location, local: PathBuf) -
         .map_err(|e| format!("Cannot save the choice: {e}"))
 }
 
-/// Starts syncing the database whose file is `file` with `location`, a
-/// remote file just made from `uploaded` (the file's bytes) at `revision`:
-/// nothing is downloaded, and a change to the file since counts as pending.
-pub fn attach(store: &Store, file: &Path, location: crate::remote::Location, revision: String, uploaded: &[u8]) -> Result<(), String> {
-    if let Some(off) = store_off(store, &location) {
-        return Err(off);
-    }
-    crate::file_sync::forget(store, file, &location);
-    let remote = store::Remote { location, revision: Some(revision), synced: Some(hash_hex(uploaded)) };
-    store
-        .update(|s| {
-            if let Some(known) = s.databases.iter_mut().find(|d| d.file == file) {
-                known.set_remote(Some(remote));
-            }
-        })
-        .map_err(|e| format!("Cannot save the sync state: {e}"))
-}
-
-/// What to do when a database is linked to a remote file that differs.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum LinkChoice {
-    /// The usual merge, then upload (needs the database unlocked).
-    Merge,
-    /// The remote file replaces the local one (kept as `.bak`; needs the
-    /// database unlocked).
-    UseRemote,
-    /// The local file replaces the remote one (kept as `.<service>.remote.bak`).
-    KeepLocal,
-}
-
-/// Links the database whose file is `file` to the existing remote file at
-/// `location`. The same content links at once; a different one needs a
-/// `choice`, and without one nothing changes and `Ok(false)` says they
-/// differ. The choice is carried out by the next sync, which it sets up:
-/// each is one row of the decision table.
-pub fn link(
-    store: &Store,
-    file: &Path,
-    location: crate::remote::Location,
-    choice: Option<LinkChoice>,
-    key: Option<&crate::dbfile::Snapshot>,
-) -> Result<bool, String> {
-    link_file(store, file, location, choice, key, true)
-}
-
-/// [link]; without `others_too`, only with a copy of the same database.
-fn link_file(
-    store: &Store,
-    file: &Path,
-    location: crate::remote::Location,
-    choice: Option<LinkChoice>,
-    key: Option<&crate::dbfile::Snapshot>,
-    others_too: bool,
-) -> Result<bool, String> {
-    if let Some(off) = store_off(store, &location) {
-        return Err(off);
-    }
-    let local = working_hash(file).map_err(|_| format!("Cannot read {}", file.display()))?;
-    let (bytes, revision) = location.open().download().map_err(|e| e.message())?;
-    // With the database unlocked, the remote file must open with its key:
-    // otherwise every sync would fail, or Keep this file would replace a
-    // database with other credentials.
-    let opened = key.map(|key| key.parse(&bytes).map_err(|e| format!("The remote file does not open with this database's key ({e})"))).transpose()?;
-    let theirs = opened.map(|(db, _)| Identity::of(&db));
-    let other = theirs.filter(|theirs| store.read(|s| s.databases.iter().any(|d| d.file == file && !d.is_same(theirs))));
-    if other.is_some() && !others_too {
-        return Err("That file is another database, not this one".into());
-    }
-    let (revision, synced) = if hash_hex(&bytes) == local {
-        (Some(revision), Some(local))
-    } else {
-        match choice {
-            None => return Ok(false),
-            // Both count as changed: the sync merges them.
-            Some(LinkChoice::Merge) => (None, None),
-            // Only the remote file counts as changed: the sync takes it.
-            Some(LinkChoice::UseRemote) => (None, Some(local)),
-            // Only the local file counts as changed: the sync uploads it.
-            Some(LinkChoice::KeepLocal) => {
-                let kept = remote_bak(&store.read(|s| s.copy_tag(&location)));
-                fs::write(sibling(file, &kept), &bytes).map_err(|e| format!("Cannot keep the remote copy: {e}"))?;
-                (Some(revision), None)
-            }
-        }
-    };
-    crate::file_sync::forget(store, file, &location);
-    store
-        .update(|s| {
-            if let Some(known) = s.databases.iter_mut().find(|d| d.file == file) {
-                known.set_remote(Some(store::Remote { location, revision, synced }));
-                known.agreed = other.map(|other| other.own().to_string());
-            }
-        })
-        .map_err(|e| format!("Cannot save the sync state: {e}"))?;
-    Ok(true)
-}
-
 /// The person chose the current database's file again, at `location`: its
 /// access was withdrawn, or it was moved. The same file is only reached
 /// again, and what the last sync left of it still holds, so a change waiting
@@ -305,11 +220,29 @@ fn link_file(
 /// Another database is refused, as the person was picking this one.
 /// True when it is another file.
 pub fn choose_again(store: &Store, location: crate::remote::Location, key: Option<&crate::dbfile::Snapshot>) -> Result<bool, String> {
-    let (working, state) = synced(store).ok_or("The database is not synced")?;
-    if state.location == location {
+    let known = store.read(|s| s.current().cloned()).ok_or("Choose a database first")?;
+    let own = known.own_file().ok_or("This database has no file of its own on this device")?;
+    if own.location == location {
         return Ok(false);
     }
-    link_file(store, &working, location, Some(LinkChoice::Merge), key, false)?;
+    if let Some(off) = store_off(store, &location) {
+        return Err(off);
+    }
+    let (bytes, revision) = location.open().download().map_err(|e| e.message())?;
+    // With the database unlocked, the file must open with its key: otherwise every sync would fail.
+    if let Some(key) = key {
+        let (db, _) = key.parse(&bytes).map_err(|e| format!("The file does not open with this database's key ({e})"))?;
+        if !known.is_same(&Identity::of(&db)) {
+            return Err("That file is another database, not this one".into());
+        }
+    }
+    // A file that differs counts as changed on both sides: the sync merges them.
+    let hash = Some(hash_hex(&bytes)).filter(|hash| working_hash(&known.file).is_ok_and(|ours| ours == *hash));
+    let remote = store::Remote { location, revision: hash.is_some().then_some(revision), synced: hash };
+    crate::file_sync::forget(store, &known.file, &remote.location);
+    store
+        .update(|s| s.databases.iter_mut().filter(|d| d.file == known.file).for_each(|d| d.set_own_file(remote.clone())))
+        .map_err(|e| format!("Cannot save the sync state: {e}"))?;
     Ok(true)
 }
 
@@ -458,30 +391,6 @@ pub(crate) fn merged_entries(changed: &[String]) -> String {
         0 => "Merged changes".into(),
         1 => "Merged 1 entry".into(),
         n => format!("Merged {n} entries"),
-    }
-}
-
-/// What a sync with the file at `location` did, for the window's status line,
-/// and whether it is a problem (offline, an error).
-pub(crate) fn describe(store: &Store, location: &Location, result: &Result<Outcome, SyncError>) -> (String, bool) {
-    let name = location.name();
-    let waiting = || store.read(|s| s.current().is_some_and(|d| behind(d).contains(location)));
-    let time = chrono::Local::now().format("%H:%M");
-    match result {
-        Ok(Outcome::Merged(changed)) => (format!("{} from {name} at {time}", merged_entries(changed)), false),
-        Ok(Outcome::WaitingForUnlock) => (format!("Changes in {name} are merged at the next unlock"), false),
-        // Never "Synced": nothing went to the store, and the user should see it.
-        Ok(Outcome::Paused) => {
-            let waiting = if waiting() { "changes wait here until it is turned back on" } else { "syncing is paused until it is turned back on" };
-            (format!("{} is turned off in Settings › Modules: {waiting}", capitalized(name)), true)
-        }
-        Ok(_) => (format!("Synced at {time}"), false),
-        Err(SyncError::Offline(message)) if waiting() => (format!("Offline — changes waiting ({message})"), true),
-        Err(SyncError::Offline(message)) => (format!("Offline ({message})"), true),
-        Err(SyncError::SignIn(message)) => (message.clone(), true),
-        Err(SyncError::OtherDatabase) => (format!("Another database is in {name} under this name: stop syncing, and choose it again to merge the two or keep one"), true),
-        Err(SyncError::OtherKey) => (format!("The file in {name} has another master password or key file"), true),
-        Err(SyncError::Failed(message)) => (format!("Sync failed: {message}"), true),
     }
 }
 
@@ -1024,52 +933,6 @@ pub(crate) mod tests {
         assert_ne!(state.databases.iter().find(|d| d.file == synced_file).unwrap().remote().unwrap().synced, before.synced);
     }
 
-    /// A second local database with the fixture's content, not synced, current.
-    fn second_database(s: &Setup) -> PathBuf {
-        let path = s.store.dir().join("second.kdbx");
-        fs::copy(&s.remote.path, &path).unwrap();
-        s.store.update(|st| {
-            st.select(path.clone());
-        })
-        .unwrap();
-        s.session.set(Some(Vault::open(&path, Some("test"), None).unwrap()));
-        path
-    }
-
-    #[test]
-    fn linking_to_the_same_content_links_at_once() {
-        let s = setup();
-        let second = second_database(&s);
-        assert_eq!(link(&s.store, &second, Location::Folder { path: s.remote.path.clone() }, None, None), Ok(true));
-        assert_eq!(s.sync(), Ok(Outcome::UpToDate));
-    }
-
-    #[test]
-    fn linking_to_a_different_file_asks_and_each_choice_syncs_its_way() {
-        for (choice, expected) in [
-            (LinkChoice::Merge, "both"),
-            (LinkChoice::UseRemote, "remote"),
-            (LinkChoice::KeepLocal, "local"),
-        ] {
-            let s = setup();
-            let second = second_database(&s);
-            s.edit_here("Mail", "here");
-            s.elsewhere(|db| db.root_mut().add_entry().set_unprotected(fields::TITLE, "Added there"));
-            let folder = Location::Folder { path: s.remote.path.clone() };
-            assert_eq!(link(&s.store, &second, folder.clone(), None, None), Ok(false));
-            assert!(s.store.read(|st| st.remote().is_none()), "nothing linked without a choice");
-            assert_eq!(link(&s.store, &second, folder, Some(choice), None), Ok(true));
-            s.sync().unwrap();
-            let titles = s.remote_titles();
-            let (added, mine) = (titles.contains(&"Added there".to_string()), s.remote_password("Mail") == "here");
-            match expected {
-                "both" => assert!(added && mine, "{choice:?}"),
-                "remote" => assert!(added && !mine && s.password_here("Mail") != "here", "{choice:?}"),
-                _ => assert!(!added && mine && sibling(&second, ".folder.remote.bak").exists(), "{choice:?}"),
-            }
-        }
-    }
-
     #[test]
     fn a_remote_file_gone_is_put_back() {
         let s = setup();
@@ -1078,35 +941,6 @@ pub(crate) mod tests {
         assert_eq!(s.sync(), Ok(Outcome::Uploaded));
         let working = s.store.read(|st| st.current.clone()).unwrap();
         assert_eq!(fs::read(&s.remote.path).unwrap(), fs::read(working).unwrap());
-    }
-
-    #[test]
-    fn keeping_this_file_merges_a_change_made_there_after_the_choice() {
-        let s = setup();
-        let second = second_database(&s);
-        s.edit_here("Mail", "here");
-        s.elsewhere(|db| db.root_mut().add_entry().set_unprotected(fields::TITLE, "Added there"));
-        let folder = Location::Folder { path: s.remote.path.clone() };
-        assert_eq!(link(&s.store, &second, folder, Some(LinkChoice::KeepLocal), None), Ok(true));
-        // Another device writes before the first sync carries the choice out.
-        s.elsewhere(|db| db.root_mut().add_entry().set_unprotected(fields::TITLE, "Added after the choice"));
-        assert!(matches!(s.sync(), Ok(Outcome::Merged(_))));
-        assert!(s.remote_titles().contains(&"Added after the choice".to_string()));
-        assert_eq!(s.remote_password("Mail"), "here");
-    }
-
-    #[test]
-    fn a_remote_file_with_another_key_is_not_linked() {
-        let s = setup();
-        let second = second_database(&s);
-        let other = s.remote.path.with_file_name("other-key.kdbx");
-        let mut db = Database::open(&mut File::open(&s.remote.path).unwrap(), key()).unwrap();
-        db.config.version = keepass::config::DatabaseVersion::KDB4(1);
-        db.save(&mut File::create(&other).unwrap(), DatabaseKey::new().with_password("another")).unwrap();
-        let snapshot = s.session.read(Vault::snapshot).unwrap().unwrap();
-        let refused = link(&s.store, &second, Location::Folder { path: other }, Some(LinkChoice::KeepLocal), Some(&snapshot));
-        assert!(refused.unwrap_err().contains("does not open"));
-        assert!(s.store.read(|st| st.remote().is_none()));
     }
 
     #[test]
@@ -1151,19 +985,14 @@ pub(crate) mod tests {
         assert_eq!(s.sync(), Ok(Outcome::Paused));
         assert!(settled(&Ok(Outcome::Paused)), "a background upload does not retry it");
         assert!(has_pending(&s.store));
-        let (text, problem) = describe(&s.store, &dropbox, &Ok(Outcome::Paused));
-        assert!(problem && text.starts_with("Dropbox is turned off") && text.contains("changes wait here"), "{text}");
+        let mut pass = crate::sync_all::Pass::over([dropbox.clone()]);
+        pass.keep(0, Ok(Outcome::Paused));
+        assert_eq!(crate::services::summary(&s.store, &pass), ("Dropbox is turned off in Settings › Modules".into(), true));
         assert_ne!(s.remote_password("Mail"), "changed here");
         // Nothing new links to it either: the picker already hides it, and
         // the core refuses a direct call with where to turn it back on.
-        for refused in [
-            start(&s.store, dropbox.clone(), s.store.dir().join("other.kdbx")),
-            attach(&s.store, &PathBuf::from("base.kdbx"), dropbox.clone(), "r".into(), b"bytes"),
-            link(&s.store, &PathBuf::from("base.kdbx"), dropbox.clone(), None, None).map(|_| ()),
-        ] {
-            let why = refused.err().unwrap();
-            assert!(why.contains("turned off in Settings"), "{why}");
-        }
+        let why = start(&s.store, dropbox.clone(), s.store.dir().join("other.kdbx")).unwrap_err();
+        assert!(why.contains("turned off in Settings"), "{why}");
         // Turned back on, the waiting change goes up.
         Settings::of(&s.store).set("disabledModules", serde_json::json!([])).unwrap();
         assert_eq!(s.sync(), Ok(Outcome::Uploaded));

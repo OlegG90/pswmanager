@@ -56,9 +56,6 @@ pub struct Known {
     /// The ids it went by when it was last unlocked ([crate::identity]): while
     /// it is locked, a remote file on a new key is told from another database.
     pub(crate) ids: Vec<String>,
-    /// The id of another database the person chose to link it with, until the
-    /// sync has done what they chose.
-    pub(crate) agreed: Option<String>,
     pub name: Option<String>,
     pub description: Option<String>,
     /// Where and how often its file is copied ([crate::backup]).
@@ -84,8 +81,6 @@ struct KnownInFile {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    agreed: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     description: Option<String>,
@@ -104,7 +99,6 @@ impl From<KnownInFile> for Known {
             sync_name,
             sync_off: read.sync_off,
             ids: read.ids,
-            agreed: read.agreed,
             name: read.name,
             description: read.description,
             backup: read.backup,
@@ -123,7 +117,6 @@ impl From<Known> for KnownInFile {
             sync_name: known.sync_name,
             sync_off: known.sync_off,
             ids: known.ids,
-            agreed: known.agreed,
             name: known.name,
             description: known.description,
             backup: known.backup,
@@ -145,17 +138,32 @@ pub struct Backup {
 impl Known {
     pub(crate) fn new(file: PathBuf, key_file: Option<PathBuf>, remote: Option<Remote>) -> Self {
         let mut known =
-            Known { file, key_file, remotes: Vec::new(), sync_name: None, sync_off: false, ids: Vec::new(), agreed: None, name: None, description: None, backup: None };
+            Known { file, key_file, remotes: Vec::new(), sync_name: None, sync_off: false, ids: Vec::new(), name: None, description: None, backup: None };
         known.set_remote(remote);
         known
     }
 
-    /// The remote files it is synced with: none while its sync is off.
+    /// The remote files it is synced with: while its sync is off, only the
+    /// document that is its own.
     pub fn syncing(&self) -> &[Remote] {
-        if self.sync_off { &[] } else { &self.remotes }
+        if self.sync_off { &self.remotes[..self.own_file().into_iter().count()] } else { &self.remotes }
     }
 
-    /// The first remote file it is synced with, if any: the one the screens show yet.
+    /// The document that is its own, in no service, which comes first: on the
+    /// phone, the file it was opened from, or its copy once no service is left.
+    pub fn own_file(&self) -> Option<&Remote> {
+        self.remotes.first().filter(|r| r.location.service().is_none())
+    }
+
+    /// Makes `remote`, in no service, the document that is its own, beside its
+    /// files in the services. Its sync name stays.
+    pub fn set_own_file(&mut self, remote: Remote) {
+        self.sync_name = Some(self.sync_name());
+        let had = self.own_file().is_some();
+        self.remotes.splice(..usize::from(had), [remote]);
+    }
+
+    /// The first remote file it is synced with, if any.
     pub fn remote(&self) -> Option<&Remote> {
         self.syncing().first()
     }
@@ -194,12 +202,7 @@ impl Known {
     /// Whether `other` is this database, as far as is known while it is
     /// locked; true when it was not unlocked since the app keeps its ids.
     pub(crate) fn is_same(&self, other: &Identity) -> bool {
-        self.has_agreed(other) || Identity::from_ids(&self.ids).is_none_or(|ours| ours.is_same(other))
-    }
-
-    /// Whether the person chose to link it with `other`, another database.
-    pub(crate) fn has_agreed(&self, other: &Identity) -> bool {
-        self.agreed.as_deref() == Some(other.own())
+        Identity::from_ids(&self.ids).is_none_or(|ours| ours.is_same(other))
     }
 
     /// Keeps the ids of the database, unlocked now; true when they changed.
@@ -215,7 +218,7 @@ impl Known {
     /// of its own in place of a service, leaves the name it has.
     pub fn set_remote(&mut self, remote: Option<Remote>) {
         match &remote {
-            None => (self.sync_name, self.agreed) = (None, None),
+            None => self.sync_name = None,
             Some(remote) => {
                 let keeps_name = self.remotes.iter().any(|r| r.location == remote.location) || remote.location.service().is_none();
                 if self.sync_name.is_none() || !keeps_name {
@@ -261,10 +264,10 @@ impl State {
         self.current()?.remote()
     }
 
-    /// Whether the current database syncs with a cloud store, whose uploads
-    /// wait for a network.
-    pub fn syncs_with_cloud(&self) -> bool {
-        self.current().is_some_and(|d| d.syncing().iter().any(|r| r.location.cloud().is_some()))
+    /// Whether an upload of the current database can do nothing without a
+    /// network: every file it syncs with is in a cloud store.
+    pub fn needs_network(&self) -> bool {
+        self.current().is_some_and(|d| !d.syncing().is_empty() && d.syncing().iter().all(|r| r.location.cloud().is_some()))
     }
 
     pub fn current_mut(&mut self) -> Option<&mut Known> {
@@ -687,6 +690,25 @@ mod tests {
         state.databases[0].sync_off = true;
         assert_eq!((state.databases[0].remote(), state.databases[0].remotes().len()), (None, 1));
         assert_eq!(state.databases[0].sync_name(), "base.kdbx");
+    }
+
+    #[test]
+    fn a_database_keeps_its_own_document_beside_the_services() {
+        let document = |uri: &str| synced_with(Location::Document { uri: uri.into(), name: "phone.kdbx".into() }).unwrap();
+        let mut state = listing(&[("a.kdbx", dropbox("base.kdbx"))]);
+        state.current = Some("a.kdbx".into());
+        assert!(state.needs_network());
+        let known = &mut state.databases[0];
+        assert_eq!(known.own_file(), None);
+        known.set_own_file(document("content://1"));
+        known.join(synced_with(Location::OneDrive { name: "base.kdbx".into() }).unwrap());
+        // Chosen again: in place of the one before, the services as they were.
+        known.set_own_file(document("content://2"));
+        assert_eq!(known.own_file(), Some(&document("content://2")));
+        assert_eq!((known.remotes().len(), known.sync_name().as_str()), (3, "base.kdbx"));
+        known.sync_off = true;
+        assert_eq!(known.syncing(), [document("content://2")], "its own file goes on while its sync is off");
+        assert!(!state.needs_network(), "the document can be written without one");
     }
 
     #[test]

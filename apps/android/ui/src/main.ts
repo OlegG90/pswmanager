@@ -18,8 +18,10 @@ async function start() {
   // Hidden meanwhile, the page has told the backend so already, and must not undo that.
   if (!document.hidden) void api.stayUnlocked()
   if (!app.database) chooseScreen()
-  else if (status.unlocked) listScreen(await api.listing())
-  else unlockScreen()
+  else if (status.unlocked) {
+    app.overview = await api.syncStatus()
+    listScreen(await api.listing())
+  } else unlockScreen()
 }
 
 /** Shows the unlock screen after the database locked by itself: left alone
@@ -32,6 +34,8 @@ void listen<boolean>('locked', (e) => {
 // ------------------------------------------------------------ sync
 
 void listen<Synced>('synced', (e) => applySync(e.payload))
+/** Joining a service changed the open database; the sync that follows has the list read it. */
+void listen('database-changed', () => (app.listingOld = true))
 
 /** Syncs on its own while unlocked: coming back to the app after a minute
  *  (see appState); going away sends what is waiting. The backend syncs as

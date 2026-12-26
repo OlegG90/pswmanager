@@ -12,6 +12,7 @@
   --color-accent-800: #5a3b0a;
   --color-accent-100: #f3e7d4;
   --color-error: #9b3b2a;
+  --color-good: #4a7a3a;
   --shadow-md: 0 3px 10px color-mix(in srgb, #2d2b2b 16%, transparent);
   /* The tile under images drawn for light pages (.icon.site): none here. */
   --icon-tile: transparent;
@@ -31,6 +32,7 @@
     --color-accent-800: #facb8d;
     --color-accent-100: #33281a;
     --color-error: #e08a74;
+  --color-good: #8fbf7a;
     --shadow-md: 0 0 0 1px color-mix(in srgb, #ebe5da 16%, transparent), 0 6px 18px rgb(0 0 0 / 45%);
     --icon-tile: #f3f2f2;
     --icon-tile-padding: 3px;
@@ -51,6 +53,7 @@
   --color-accent-800: #facb8d;
   --color-accent-100: #33281a;
   --color-error: #e08a74;
+  --color-good: #8fbf7a;
   --shadow-md: 0 0 0 1px color-mix(in srgb, #ebe5da 16%, transparent), 0 6px 18px rgb(0 0 0 / 45%);
 }
 
@@ -495,6 +498,8 @@ main.settings-screen {
 .sheet .panel {
   position: absolute;
   inset: auto 0 0 0;
+  max-height: calc(100dvh - max(24px, env(safe-area-inset-top)));
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -662,6 +667,112 @@ button.tabs-more.right {
 }
 
 .setting > span {
+  display: flex;
+  flex-direction: column;
+}
+
+/* A row that opens something (a service, the copy on this phone). */
+.setting.row {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--color-neutral-300);
+  border-radius: 0;
+  color: var(--color-text);
+  text-align: left;
+}
+
+.setting.row .text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* How the database stands in a service: a dot, and its words in the same colour. */
+.standing {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.standing.good {
+  color: var(--color-good);
+}
+
+.standing.waiting,
+small.waiting,
+.hint.waiting {
+  color: var(--color-accent-700);
+}
+
+.standing.bad,
+small.bad,
+.hint.bad {
+  color: var(--color-error);
+}
+
+/* The two databases a question is about (src/joining.ts). */
+.file-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.file-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--color-neutral-300);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+
+.file-card .hint,
+.source .hint {
+  font-size: 13px;
+  color: var(--color-neutral-700);
+}
+
+.file-card .tag {
+  margin-top: 4px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: 13px;
+  background: var(--color-accent-100);
+  color: var(--color-accent-800);
+}
+
+/* A choice among answers (radioCard in src/dom.ts); .dot draws the radio. */
+.source {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-neutral-300);
+}
+
+.source input {
+  position: absolute;
+  opacity: 0;
+}
+
+.source .dot {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  border: 2px solid var(--color-neutral-700);
+  border-radius: 50%;
+}
+
+.source input:checked + .dot {
+  border: 6px solid var(--color-accent);
+}
+
+.source .text {
   display: flex;
   flex-direction: column;
 }
@@ -1067,7 +1178,7 @@ button.fingerprint[hidden] {
   display: none;
 }
 
-/* A button of its own, the width of the screen (the store's Stop syncing). */
+/* A button of its own, the width of the screen (Connect a service…, say). */
 button.wide {
   display: block;
   width: 100%;

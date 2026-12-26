@@ -212,7 +212,7 @@ fn stores_in_use(store: &Store) -> HashSet<&'static str> {
 }
 
 /// Refuses a new `disabledModules` value (`turned_off`) that turns off a
-/// store a database here syncs with (stop syncing there first), or one that
+/// store a database here syncs with (disconnect it first), or one that
 /// cannot be turned off. Keys turned off already stay as they are.
 pub(crate) fn check_turning_off(store: &Store, turned_off: &Value) -> Result<(), String> {
     let before = Settings::of(store).disabled_modules();

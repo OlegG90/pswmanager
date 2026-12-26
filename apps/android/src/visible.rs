@@ -1,7 +1,8 @@
 //! A synced database's visible copy (`docs/spec-android.md`): the working copy
 //! written into a folder the user picked, after every change, so the user sees
-//! the database and can back it up. It is never read back (other devices use
-//! the store), and never written over a change something else made to it.
+//! the database and can back it up. There is one, whatever the number of
+//! services. It is never read back (other devices use the services), and never
+//! written over a change something else made to it.
 
 use crate::documents::Documents;
 use pswm_core::dbfile::{hash_hex, BAK};
@@ -14,9 +15,6 @@ use tauri::{AppHandle, Manager, Wry};
 
 /// Where it is kept in the state file (the phone has one database).
 const KEY: &str = "visibleCopy";
-/// Where it waits while syncing with the store is stopped (the copy is then
-/// the database's file), to come back when it syncs with a store again.
-const STOPPED: &str = "stoppedCopy";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,28 +31,27 @@ struct VisibleCopy {
 }
 
 fn get(store: &Store) -> Option<VisibleCopy> {
-    get_at(store, KEY)
-}
-
-fn get_at(store: &Store, key: &str) -> Option<VisibleCopy> {
-    store.read(|s| s.settings.get(key).cloned()).and_then(|v| serde_json::from_value(v).ok())
+    store.read(|s| s.settings.get(KEY).cloned()).and_then(|v| serde_json::from_value(v).ok())
 }
 
 fn set(store: &Store, copy: Option<&VisibleCopy>) -> Result<(), String> {
-    set_at(store, KEY, copy)
-}
-
-fn set_at(store: &Store, key: &str, copy: Option<&VisibleCopy>) -> Result<(), String> {
     store
         .update(|s| match copy {
             Some(copy) => {
-                s.settings.insert(key.into(), serde_json::to_value(copy).unwrap_or(Value::Null));
+                s.settings.insert(KEY.into(), serde_json::to_value(copy).unwrap_or(Value::Null));
             }
             None => {
-                s.settings.remove(key);
+                s.settings.remove(KEY);
             }
         })
         .map_err(|e| format!("Cannot save the copy's place: {e}"))
+}
+
+/// Whether the visible copy is there and holds what the working copy does.
+pub fn has_everything(app: &AppHandle) -> bool {
+    let Some(copy) = get(&app.state::<Store>()) else { return false };
+    let there = app.state::<Documents<Wry>>().read(&copy.uri).ok().flatten();
+    there.is_some_and(|there| working(app).ok().flatten() == Some(there))
 }
 
 /// Whether `folder` already has a file named `name` (the screen says it will
@@ -85,32 +82,28 @@ pub fn folder_name(store: &Store) -> Option<String> {
     get(store).map(|c| c.folder_name)
 }
 
-/// Forgets the visible copy's place (and one kept while syncing is stopped); the file stays.
+/// Forgets the visible copy's place; the file stays.
 pub fn forget(store: &Store) -> Result<(), String> {
-    set(store, None)?;
-    set_at(store, STOPPED, None)
+    set(store, None)
 }
 
-/// Syncing with the store stopped: the visible copy is the database's file
-/// from now on, a document it syncs with like a local file, as it was last
-/// written there, so changes the copy lacks go there at the next sync and a
-/// change something else made to it is merged. Without a copy the database
-/// syncs with nothing. One change to the state file.
-pub fn stop_syncing(store: &Store) -> Result<(), String> {
-    let copy = get(store);
+/// Once no service is left: the visible copy is the database's own file from
+/// now on, a document it syncs with like a local file, as it was last written
+/// there, so changes the copy lacks go there at the next sync and a change
+/// something else made to it is merged. It stays so beside services connected
+/// later. Without a copy the database syncs with nothing.
+pub fn becomes_the_file(store: &Store) -> Result<(), String> {
+    let Some(copy) = get(store).filter(|_| store.read(|s| s.services.is_empty())) else { return Ok(()) };
     store
         .update(|s| {
-            let remote = copy.as_ref().map(|copy| Remote {
-                location: Location::Document { uri: copy.uri.clone(), name: copy.name.clone() },
-                revision: copy.written.clone(),
-                synced: copy.written.clone(),
-            });
             if let Some(known) = s.current_mut() {
-                known.set_remote(remote);
+                known.set_own_file(Remote {
+                    location: Location::Document { uri: copy.uri, name: copy.name },
+                    revision: copy.written.clone(),
+                    synced: copy.written,
+                });
             }
-            if let Some(copy) = s.settings.remove(KEY) {
-                s.settings.insert(STOPPED.into(), copy);
-            }
+            s.settings.remove(KEY);
         })
         .map_err(|e| format!("Cannot save the change: {e}"))
 }
@@ -118,16 +111,6 @@ pub fn stop_syncing(store: &Store) -> Result<(), String> {
 fn working(app: &AppHandle) -> Result<Option<Vec<u8>>, String> {
     let Some(file) = app.state::<Store>().read(|s| s.current.clone()) else { return Ok(None) };
     std::fs::read(&file).map(Some).map_err(|e| format!("Cannot read the working copy: {e}"))
-}
-
-/// Syncing with a store again: the copy that was the database's file meanwhile
-/// is its visible copy again, as the last sync with it left it (`written`, its
-/// revision then), so a change something else made since is not written over.
-pub fn restore(store: &Store, written: Option<String>) -> Result<(), String> {
-    let Some(mut copy) = get_at(store, STOPPED) else { return Ok(()) };
-    copy.written = written;
-    set(store, Some(&copy))?;
-    set_at(store, STOPPED, None)
 }
 
 /// Writes the working copy into the visible copy when they differ (after a

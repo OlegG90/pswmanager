@@ -94,7 +94,7 @@ pub struct Met {
     pub ours: Side,
     pub theirs: Side,
     /// Chosen by hand, under another name than the database's.
-    chosen: bool,
+    pub(crate) chosen: bool,
     /// The file as it was read, still encrypted, and its revision then.
     raw: Vec<u8>,
     revision: String,
@@ -491,6 +491,13 @@ fn keep(file: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     unreachable!("some name is free")
 }
 
+/// The copies [keep] made beside the database `file`.
+pub fn kept_beside(file: &Path) -> Vec<PathBuf> {
+    let start = format!("{}.replaced-", file.file_stem().unwrap_or_default().to_string_lossy());
+    let beside = file.parent().and_then(|dir| fs::read_dir(dir).ok()).into_iter().flatten().flatten();
+    beside.filter(|f| f.file_name().to_string_lossy().starts_with(&start)).map(|f| f.path()).collect()
+}
+
 fn read(file: &Path) -> Result<Vec<u8>, SyncError> {
     fs::read(file).map_err(|e| failed(format!("Cannot read {}: {e}", file.display())))
 }
@@ -698,10 +705,11 @@ mod tests {
     fn another_database_is_asked_about_and_nothing_is_written_until_then() {
         let s = two();
         let theirs = s.put_other("base.kdbx", "test");
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // times are kept to the second
         s.device.edit_here("Mail", "changed here");
         let met = other_database(s.join().unwrap());
         assert_eq!((met.theirs.name.as_str(), met.theirs.size, met.theirs.entries.is_some()), ("base.kdbx", theirs.len(), true));
-        assert!(met.is_open() && met.ours_is_older().is_some());
+        assert!(met.is_open() && met.ours_is_older() == Some(false));
         assert_eq!(s.sync().in_step(), 1);
         assert_eq!(fs::read(s.file()).unwrap(), theirs);
         assert_eq!(s.services(), 1);
@@ -806,7 +814,7 @@ mod tests {
         assert_eq!(pass.services()[1].result, Err(SyncError::OtherDatabase));
         assert_eq!(pass.in_step(), 1, "the others go on");
         assert_eq!(pass.refused(), None);
-        assert!(pass.describe(&s.device.store).0.starts_with("Another database is in the folder"));
+        assert!(crate::services::summary(&s.device.store, &pass).0.ends_with(": another database is there"));
         // Asked again, and locked: still nothing taken or written.
         assert_eq!(s.sync().services()[1].result, Err(SyncError::OtherDatabase));
         let working = s.working();
@@ -937,25 +945,6 @@ mod tests {
     }
 
     #[test]
-    fn linking_another_database_by_hand_is_agreed_to_once() {
-        use crate::sync::{link as link_by_hand, LinkChoice};
-        let s = two();
-        let theirs = s.put_other("base.kdbx", "test");
-        let (store, session) = (&s.device.store, &s.device.session);
-        let remote = Location::Folder { path: s.file() };
-        let ours = fs::read(s.working()).unwrap();
-        s.sync(); // the ids are kept
-        let since = snapshot(session).unwrap();
-        assert!(sync::choose_again(store, remote.clone(), Some(&since)).is_err(), "picked by mistake");
-        link_by_hand(store, &s.working(), remote, Some(LinkChoice::UseRemote), Some(&since)).unwrap();
-        assert!(matches!(s.sync().services()[0].result, Ok(Outcome::Downloaded(_))));
-        assert_eq!(fs::read(s.working()).unwrap(), theirs);
-        // The one given up, put back there, is asked about.
-        fs::write(s.file(), &ours).unwrap();
-        assert_eq!(s.sync().services()[0].result, Err(SyncError::OtherDatabase));
-    }
-
-    #[test]
     fn a_file_met_is_answered_for_the_database_that_met_it() {
         let s = two();
         s.put_other("base.kdbx", "test");
@@ -1026,5 +1015,11 @@ mod tests {
         let (one, two) = (keep(&file, b"one").unwrap(), keep(&file, b"two").unwrap());
         assert_eq!((fs::read(&one).unwrap(), fs::read(&two).unwrap()), (b"one".to_vec(), b"two".to_vec()));
         assert!(one.file_name().unwrap().to_string_lossy().starts_with("base.replaced-2"));
+        fs::write(dir.path().join("other.replaced-20260101-1200.kdbx"), b"another database's").unwrap();
+        let mut kept = kept_beside(&file);
+        kept.sort();
+        let mut both = vec![one, two];
+        both.sort();
+        assert_eq!(kept, both);
     }
 }

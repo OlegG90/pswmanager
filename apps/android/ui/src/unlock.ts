@@ -4,8 +4,9 @@ import { api, type Listing, type Status } from './api'
 import { isCancelled } from '../../../../src/invoke'
 import { chooseScreen } from './first-run'
 import { listScreen } from './list'
-import { app, confirmSheet, iconButton, screens, show } from './page'
+import { app, confirmSheet, iconButton, screens, show, snack } from './page'
 import { chooseKeyFile } from './phone-files'
+import { agreeToEveryService } from './services'
 import { applySync } from './sync'
 
 // The unlock screen, and locking.
@@ -13,12 +14,18 @@ import { applySync } from './sync'
 /** The list after an unlock; the sync may have finished before it was there to hear it. */
 export async function unlockedWith(opened: Listing) {
   app.unlocked = true
+  app.database = (await api.status()).database
   listScreen(opened)
   // Offered for export to other password managers (#153); a phone without
   // Android's transfer (no Google Play services) simply does not list it.
   if (app.database) void api.registerExport(app.database.title).catch(() => {})
-  const last = await api.lastSync()
-  if (last) applySync(last)
+  // Asked before the last sync's outcome is shown, which may ask something itself.
+  const here = screens.current
+  await agreeToEveryService().catch((e) => snack(String(e)))
+  if (screens.current !== here) return
+  const [last, overview] = await Promise.all([api.lastSync(), api.syncStatus()])
+  app.overview = overview
+  if (last) applySync({ ...last, ...overview })
 }
 
 export function unlockScreen() {
@@ -50,7 +57,7 @@ export function unlockScreen() {
   enterPresses(unlock, password)
   error.hideOnInput(password)
   const forget = () =>
-    confirmSheet(`Forget “${current.title}”? Its file stays where it is.`, 'Forget it', async () => {
+    confirmSheet(`Forget “${current.title}”? Its files stay where they are. Every service is signed out of, and copies kept in the app of files that gave way are deleted.`, 'Forget it', async () => {
       try {
         app.database = (await api.forgetDatabase()).database
         chooseScreen()
@@ -74,7 +81,7 @@ export function unlockScreen() {
     keyLine,
     unlock,
     error.line,
-    button('Use another database…', 'Forget this one (its file stays where it is)', forget, 'link'),
+    button('Use another database…', 'Forget this one (its files stay where they are)', forget, 'link'),
   ])
   password.focus()
   // Coming back from another app to this screen opens the prompt by itself

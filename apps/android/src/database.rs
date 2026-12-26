@@ -11,6 +11,7 @@ use crate::syncing::upload_soon;
 use pswm_core::documents::DocumentStore;
 use pswm_core::edit;
 use pswm_core::encryption;
+use pswm_core::services::Services;
 use pswm_core::session::Session;
 use pswm_core::store::Store;
 use pswm_core::vault::{self, DatabaseSettings, Vault};
@@ -83,7 +84,7 @@ pub enum NewKeyFile {
 
 impl NewKeyFile {
     /// The key file it means, `now` being the one the database has.
-    fn chosen(self, now: Option<Picked>) -> Option<Picked> {
+    pub(crate) fn chosen(self, now: Option<Picked>) -> Option<Picked> {
         match self {
             NewKeyFile::Keep => now,
             NewKeyFile::None => None,
@@ -124,7 +125,7 @@ pub async fn change_master_key(app: AppHandle, current: String, password: String
 /// the master password alone) from now on, and the key sealed for
 /// fingerprint unlock (the old one) goes; it is sealed again at the next
 /// unlock with the password.
-fn take_key(app: &AppHandle, key_file: Option<&Picked>) -> Result<(), String> {
+pub(crate) fn take_key(app: &AppHandle, key_file: Option<&Picked>) -> Result<(), String> {
     let store = app.state::<Store>();
     match key_file {
         Some(picked) => app::remember_key_file(&store, picked),
@@ -136,18 +137,18 @@ fn take_key(app: &AppHandle, key_file: Option<&Picked>) -> Result<(), String> {
 }
 
 /// A key file's content, read once.
-fn read_key_file(app: &AppHandle, picked: &Picked) -> Result<Zeroizing<Vec<u8>>, String> {
+pub(crate) fn read_key_file(app: &AppHandle, picked: &Picked) -> Result<Zeroizing<Vec<u8>>, String> {
     let content = app.state::<Documents<Wry>>().read(&picked.uri)?;
     content.map(Zeroizing::new).ok_or(format!("Cannot read the key file {}: it is gone", picked.name))
 }
 
 /// The key a typed password (empty: none) and a key file's content make.
-fn key(password: &str, file: Option<&Zeroizing<Vec<u8>>>) -> Result<vault::DatabaseKey, String> {
+pub(crate) fn key(password: &str, file: Option<&Zeroizing<Vec<u8>>>) -> Result<vault::DatabaseKey, String> {
     let mut file = file.map(|f| f.as_slice());
     vault::key_reading(Some(password).filter(|p| !p.is_empty()), file.as_mut().map(|f| f as &mut dyn std::io::Read))
 }
 
-/// The key another device changed the database to, given here: the remote
+/// The key another device changed the database's own file to, given here: the
 /// file is synced with it (it is kept to try only while it opens something).
 /// Once the database is on it, the phone unlocks with that key file, and the
 /// key sealed for fingerprint unlock (the old one) goes.
@@ -163,7 +164,7 @@ pub async fn enter_other_key(app: AppHandle, password: String, key_file: NewKeyF
         let had_key = session.read(|v| v.uses_key(&given))??;
         session.with_mut(|v| v.remember_key(given.clone()))?;
         // A remote file the sync refused is read again, with this key too.
-        pswm_core::sync::check_again(&store);
+        app.state::<Services>().look_again(&store);
         let synced = crate::syncing::sync_first(&app);
         let key_taken = session.read(|v| v.uses_key(&given))??;
         // Once the database took the key, a service that is out of reach or on

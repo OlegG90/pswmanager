@@ -4,9 +4,11 @@
 //! run, and what the last one did is kept for the status line. The sync itself
 //! is [crate::sync]'s; the app hands each run the sync to do.
 
+use crate::services::{summary, Services};
 use crate::session::Session;
 use crate::store::Store;
-use crate::sync_all::{sync_all, Pass};
+use crate::sync::SyncError;
+use crate::sync_all::Pass;
 use serde::Serialize;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Mutex;
@@ -20,12 +22,14 @@ pub struct Report {
     pub problem: bool,
     /// The entries changed: the list is read again.
     pub changed: bool,
-    /// The store wants the user to sign in again.
-    pub sign_in: bool,
+    /// The document that is the database's own cannot be read or written: the
+    /// page offers to choose it again.
+    pub file_problem: bool,
     /// The visible copy could not be written, and why.
     pub copy_problem: Option<String>,
-    /// The remote file opens with a key this phone does not know: another
-    /// device changed it, and the page offers to enter it.
+    /// That document opens with a key this phone does not know: another
+    /// device changed it, and the page offers to enter it. A service's file is
+    /// asked about on its own ([crate::services::Asking]).
     pub other_key: bool,
     /// A change that needs the services in step first cannot go on ([Pass::refused]).
     #[serde(skip)]
@@ -35,21 +39,22 @@ pub struct Report {
 impl Report {
     /// What `pass` did.
     pub fn of(store: &Store, pass: &Pass) -> Report {
-        let (text, problem) = pass.describe(store);
+        let (text, problem) = summary(store, pass);
         Report {
             text,
             problem,
             changed: pass.taken().is_some_and(|c| !c.is_empty()),
-            sign_in: pass.sign_in(),
+            file_problem: matches!(pass.own_file(), Some(Err(SyncError::SignIn(_) | SyncError::Failed(_) | SyncError::OtherDatabase))),
             copy_problem: None,
-            other_key: pass.other_key(),
+            other_key: pass.own_file() == Some(&Err(SyncError::OtherKey)),
             refused: pass.refused().is_some(),
         }
     }
 
     /// With why the visible copy was not written after the sync, if it was not: a problem too.
     fn with_copy_problem(self, copy_problem: Option<String>) -> Report {
-        Report { problem: self.problem || copy_problem.is_some(), copy_problem, ..self }
+        let text = if self.text.is_empty() { copy_problem.clone().unwrap_or_default() } else { self.text };
+        Report { text, problem: self.problem || copy_problem.is_some(), copy_problem, ..self }
     }
 }
 
@@ -134,7 +139,7 @@ impl Syncs {
     /// Runs `change` to where the database syncs while no sync runs (refused
     /// while one does); a sync asked for meanwhile is started after it with
     /// `sync_after`, with the change.
-    pub fn while_not_syncing<T>(&self, change: impl FnOnce() -> Result<T, String>, sync_after: impl FnOnce()) -> Result<T, String> {
+    fn while_not_syncing<T>(&self, change: impl FnOnce() -> Result<T, String>, sync_after: impl FnOnce()) -> Result<T, String> {
         if !self.begin() {
             return Err(SYNC_RUNNING.into());
         }
@@ -144,6 +149,18 @@ impl Syncs {
             sync_after();
         }
         result
+    }
+
+    /// [Syncs::while_not_syncing], after waiting for a sync that runs (`tries`
+    /// times `pause` at most).
+    pub fn alone<T>(&self, tries: u32, pause: Duration, change: impl FnOnce() -> Result<T, String>, sync_after: impl FnOnce()) -> Result<T, String> {
+        for _ in 0..tries {
+            if !self.is_running() {
+                break;
+            }
+            std::thread::sleep(pause);
+        }
+        self.while_not_syncing(change, sync_after)
     }
 
     /// Syncs now with `once`, waiting for it: before a change the remote file
@@ -161,19 +178,23 @@ impl Syncs {
         }
     }
 
-    /// One sync of the database on `store` with `session`: the unlocked
-    /// database (merges if need be), or with none unlocked uploads only (a
-    /// merge waits for the next unlock); `write_copy` then writes the visible
-    /// copy and says why it could not. The sync's report, kept as the last
-    /// one (none when the database syncs with nothing), and whether it is
-    /// settled ([Pass::settled]).
-    pub fn once(&self, store: &Store, session: &Session, write_copy: impl FnOnce() -> Option<String>) -> (Option<Report>, bool) {
-        let pass = sync_all(store, session);
-        if pass.services().is_empty() {
+    /// One sync of the database on `store` with its `services`: the unlocked
+    /// database of `session` (merges if need be), or with none unlocked an
+    /// upload only (a merge waits for the next unlock); `write_copy` then
+    /// writes the visible copy, also of a database that syncs with nothing,
+    /// and says why it could not. The sync's report, kept as the last one
+    /// (none when there is nothing to say), and whether it is settled
+    /// ([Pass::settled]).
+    pub fn once(&self, services: &Services, store: &Store, session: &Session, write_copy: impl FnOnce() -> Option<String>) -> (Option<Report>, bool) {
+        let pass = if session.is_unlocked() { services.sync(store, session) } else { services.upload(store) };
+        let copy_problem = write_copy();
+        // A problem with the copy that is over is told once more, as gone.
+        let copy_told = self.last().is_some_and(|last| last.copy_problem.is_some());
+        if pass.services().is_empty() && copy_problem.is_none() && !copy_told {
             self.ended();
             return (None, true);
         }
-        let report = self.keep(Report::of(store, &pass).with_copy_problem(write_copy()));
+        let report = self.keep(Report::of(store, &pass).with_copy_problem(copy_problem));
         self.ended();
         (Some(report), pass.settled())
     }
@@ -200,7 +221,7 @@ impl Syncs {
         self.last.lock().unwrap().clone()
     }
 
-    /// Forgets the last sync's report (syncing with the store stopped).
+    /// Forgets the last sync's report (where the database syncs changed).
     pub fn forget(&self) {
         *self.last.lock().unwrap() = None;
     }
@@ -225,7 +246,7 @@ mod tests {
         let (_dir, store) = store();
         let syncs = Syncs::default();
         assert!(!syncs.due(Duration::ZERO), "not before a first sync");
-        syncs.once(&store, &Session::default(), || None);
+        syncs.once(&Services::default(), &store, &Session::default(), || None);
         assert!(syncs.due(Duration::ZERO));
         assert!(!syncs.due(Duration::from_secs(60)), "the last one is not a minute old");
         assert!(syncs.begin());
@@ -233,7 +254,7 @@ mod tests {
     }
 
     fn report(other_key: bool) -> Report {
-        Report { text: "Offline".into(), problem: true, changed: false, sign_in: false, copy_problem: None, other_key, refused: true }
+        Report { text: "Offline".into(), problem: true, changed: false, file_problem: false, copy_problem: None, other_key, refused: true }
     }
 
     #[test]
@@ -314,47 +335,66 @@ mod tests {
         let syncs = Arc::new(Syncs::default());
         assert!(syncs.begin());
         assert!(!syncs.after_running(2, Duration::from_millis(1), || true));
-        let running = syncs.clone();
-        let ended = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
-            running.drain(|| true)
-        });
-        assert!(syncs.after_running(500, Duration::from_millis(5), || true));
-        assert!(ended.join().unwrap());
+        let refused = syncs.alone(2, Duration::from_millis(1), || Ok(()), || {});
+        assert_eq!(refused, Err(SYNC_RUNNING.into()));
+        for wait in [
+            |syncs: &Syncs| syncs.after_running(500, Duration::from_millis(5), || true),
+            |syncs: &Syncs| syncs.alone(500, Duration::from_millis(5), || Ok(()), || {}).is_ok(),
+        ] {
+            syncs.begin();
+            let running = syncs.clone();
+            let ended = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(20));
+                running.drain(|| true)
+            });
+            assert!(wait(&syncs));
+            assert!(ended.join().unwrap());
+        }
         assert!(!syncs.is_running());
     }
 
     /// A pass that did this in the one service there is.
     fn pass(result: Result<Outcome, SyncError>) -> Pass {
-        let mut pass = Pass::over([Location::Dropbox { path: "/base.kdbx".into() }]);
-        pass.keep(0, result);
-        pass
+        Pass::of(Location::Dropbox { path: "/base.kdbx".into() }, result)
+    }
+
+    /// The same with the database's own document.
+    fn of_document(result: Result<Outcome, SyncError>) -> Pass {
+        Pass::of(Location::Document { uri: "content://1".into(), name: "base.kdbx".into() }, result)
     }
 
     #[test]
     fn the_report_says_what_the_sync_did() {
         let (_dir, store) = store();
         let merged = Report::of(&store, &pass(Ok(Outcome::Merged(vec!["Mail".into()]))));
-        assert!(merged.changed && !merged.problem && !merged.sign_in && !merged.other_key);
+        assert!(merged.changed && !merged.problem && !merged.file_problem && !merged.other_key);
         assert!(!Report::of(&store, &pass(Ok(Outcome::Downloaded(Vec::new())))).changed);
         assert!(!Report::of(&store, &pass(Ok(Outcome::Uploaded))).problem);
         let copy = Report::of(&store, &pass(Ok(Outcome::UpToDate))).with_copy_problem(Some("No folder".into()));
         assert!(copy.problem);
         assert_eq!(copy.copy_problem.as_deref(), Some("No folder"));
-        let sign_in = Report::of(&store, &pass(Err(SyncError::SignIn("Sign in to Dropbox again".into()))));
-        assert!(sign_in.sign_in && sign_in.problem);
-        assert_eq!(sign_in.text, "Sign in to Dropbox again");
-        assert!(Report::of(&store, &pass(Err(SyncError::OtherKey))).other_key);
+        let sign_in = Report::of(&store, &pass(Err(SyncError::SignIn("expired".into()))));
+        assert_eq!((sign_in.text.as_str(), sign_in.problem, sign_in.file_problem), ("Dropbox: sign in again", true, false));
+        assert!(!Report::of(&store, &pass(Err(SyncError::OtherKey))).other_key, "asked about on its own");
+        assert!(Report::of(&store, &of_document(Err(SyncError::OtherKey))).other_key);
+        assert!(Report::of(&store, &of_document(Err(SyncError::SignIn("Choose it again".into())))).file_problem);
     }
 
     #[test]
     fn a_database_that_syncs_with_nothing_is_settled_without_a_report() {
         let (_dir, store) = store();
         let syncs = Syncs::default();
-        let (report, settled) = syncs.once(&store, &Session::default(), || panic!("no copy to write"));
+        let (report, settled) = syncs.once(&Services::default(), &store, &Session::default(), || None);
         assert_eq!(report, None);
         assert!(settled);
         assert_eq!(syncs.last(), None);
+        // Its copy is written all the same.
+        let (report, _) = syncs.once(&Services::default(), &store, &Session::default(), || Some("No folder".into()));
+        assert_eq!(report.map(|r| (r.text, r.problem)), Some(("No folder".into(), true)));
+        // Written again, the problem goes from the screen.
+        let again = || syncs.once(&Services::default(), &store, &Session::default(), || None).0;
+        assert_eq!(again().map(|r| (r.text, r.problem, r.copy_problem)), Some((String::new(), false, None)));
+        assert_eq!(again(), None);
     }
 
     #[test]
@@ -362,7 +402,7 @@ mod tests {
         let json = serde_json::to_value(report(true)).unwrap();
         let keys: Vec<&str> = json.as_object().unwrap().keys().map(String::as_str).collect();
         assert_eq!(keys.len(), 6);
-        for key in ["text", "problem", "changed", "signIn", "copyProblem", "otherKey"] {
+        for key in ["text", "problem", "changed", "fileProblem", "copyProblem", "otherKey"] {
             assert!(keys.contains(&key), "{key}");
         }
     }

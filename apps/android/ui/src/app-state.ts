@@ -1,4 +1,4 @@
-import type { Entry, Settings, Status, Synced } from './api'
+import type { Entry, Service, Settings, Status, Synced, SyncOverview } from './api'
 import { ALL, sameFilter, search, TEMPLATES, type Filter } from '../../../../src/search'
 
 /** Where the list was when an entry was opened from it, for that group or tag
@@ -14,6 +14,8 @@ interface ListPlace {
 const RETURN_PROMPT = 3000
 /** How often use is reported to the backend, at most (ms), as on Windows. */
 const REPORT_EVERY = 5000
+
+const asKey = (service: Service) => JSON.stringify(service)
 
 /** Coming back to the app after this long syncs (ms). */
 const AGAIN_AFTER = 60 * 1000
@@ -42,11 +44,15 @@ export function appState(clock = () => Date.now()) {
     syncProblem: false,
     /** A sync changed entries since the list last read them. */
     listingOld: false,
-    /** The last sync asked to sign in to the store again. */
-    signInAgain: false,
+    /** The database's own file could not be read or written at the last sync. */
+    fileProblem: false,
+    /** The services, and how the database stands in each, as last heard. */
+    overview: null as SyncOverview | null,
+    /** The services whose question was asked since the last unlock. */
+    askedAbout: new Set<string>(),
     /** Why the visible copy was not written at the last sync, if it was not. */
     copyProblem: null as string | null,
-    /** The remote file is on a key another device changed it to. */
+    /** The database's own file is on a key another device changed it to. */
     otherKey: false,
 
     /** Whether the new-key screen opened for the key change the last sync found. */
@@ -60,24 +66,32 @@ export function appState(clock = () => Date.now()) {
     lastReported: 0,
     listPlace: null as ListPlace | null,
 
-    /** Whether the database syncs with a cloud store: only then is there a sync
-     *  to start by hand (#225, #226). A local file still syncs at the moments of
+    /** Whether the database goes to a service: only then is there a sync to
+     *  start by hand (#225, #226). A local file still syncs at the moments of
      *  *Synchronisation* in the spec. */
-    linked: () => !!state.database?.cloud,
+    linked: () => !!state.database?.linked,
 
-    /** Whether the database syncs with a file on this phone, which can be
-     *  chosen again. */
-    localFile: () => !!state.database?.syncedWith && !state.linked(),
+    /** The next service whose file asks something, to be asked about by
+     *  itself: each once per unlock, after that Settings › Sync has the button. */
+    nextToAsk() {
+      if (!state.unlocked) return null
+      const next = state.overview?.services.find((s) => (s.needs === 'key' || s.needs === 'decision') && !state.askedAbout.has(asKey(s.service)))
+      if (!next) return null
+      state.askedAbout.add(asKey(next.service))
+      return next
+    },
 
     /** Swipes are on unless the setting turned them off. */
     swipesOn: () => state.settings?.swipes !== false,
 
     /** What a sync did (event `synced`). */
-    synced(synced: Synced) {
+    synced(synced: Synced & Partial<SyncOverview>) {
+      const { syncName, syncOff, agreed, services } = synced
+      if (services) state.overview = { syncName: syncName ?? null, syncOff: !!syncOff, agreed: !!agreed, services }
       state.syncLine = synced.text
       state.syncProblem = synced.problem
       if (synced.changed) state.listingOld = true
-      state.signInAgain = synced.signIn
+      state.fileProblem = synced.fileProblem
       state.copyProblem = synced.copyProblem
       state.otherKey = synced.otherKey
       if (!state.otherKey) state.keyAsked = false
@@ -100,6 +114,7 @@ export function appState(clock = () => Date.now()) {
       state.unlocked = false
       state.query = ''
       state.listPlace = null
+      state.askedAbout.clear()
       if (!here) return
       state.otherKey = false
       state.keyAsked = false

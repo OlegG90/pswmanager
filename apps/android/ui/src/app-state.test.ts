@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { Entry, Settings, Synced } from './api'
+import type { Entry, Settings, Synced, SyncOverview } from './api'
 import { appState } from './app-state'
 import { ALL, TEMPLATES } from '../../../../src/search'
 
-const synced = (otherKey: boolean) => ({ text: 'Synced', problem: false, changed: false, signIn: false, copyProblem: null, otherKey }) as Synced
+const synced = (otherKey: boolean) => ({ text: 'Synced', problem: false, changed: false, fileProblem: false, copyProblem: null, otherKey }) as Synced
 const entry = (id: string, kind: Entry['kind'] = 'entry') => ({ id, title: id, username: '', url: '', tags: [], group: [], kind }) as unknown as Entry
 const settings = (s: Partial<Settings>) => s as Settings
 
@@ -28,16 +28,20 @@ describe('appState', () => {
     expect(app.askForKey()).toBe(true)
   })
 
-  it('tells a file on the phone, which can be chosen again, from a cloud store', () => {
+  it('asks about each service that waits for the person once per unlock', () => {
     const app = appState()
-    expect(app.localFile()).toBe(false)
-    const on = (database: object) => Object.assign(app, { database })
-    on({ syncedWith: 'base.kdbx', cloud: null })
-    expect([app.localFile(), app.linked()]).toEqual([true, false])
-    on({ syncedWith: 'Dropbox', cloud: 'dropbox' })
-    expect([app.localFile(), app.linked()]).toEqual([false, true])
-    on({ syncedWith: null, cloud: null })
-    expect(app.localFile()).toBe(false)
+    const service = (cloud: string, needs: string | null) => ({ service: { kind: 'cloud', cloud }, needs })
+    const overview = { syncName: 'base.kdbx', syncOff: false, agreed: true, services: [service('dropbox', null), service('google', 'signIn'), service('onedrive', 'key'), service('webdav', 'decision')] } as unknown as SyncOverview
+    app.synced({ ...synced(false), ...overview })
+    expect(app.nextToAsk()).toBeNull()
+    app.unlocked = true
+    expect([app.nextToAsk(), app.nextToAsk(), app.nextToAsk()]).toEqual([overview.services[2], overview.services[3], null])
+    // A report without the services leaves them as they were.
+    app.synced(synced(false))
+    expect(app.overview).toEqual(overview)
+    app.locked(false)
+    app.unlocked = true
+    expect(app.nextToAsk()).toEqual(overview.services[2])
   })
 
   it('remembers that a sync changed entries until the list reads them', () => {
@@ -151,7 +155,7 @@ describe('appState', () => {
   it('has a sync to start by hand only with a cloud store, and swipes unless turned off', () => {
     const app = appState()
     expect(app.linked()).toBe(false)
-    app.database = { title: '', description: '', syncedWith: 'Dropbox', cloud: 'dropbox', copyFolder: null, keyFile: null }
+    app.database = { title: '', description: '', syncedWith: 'Dropbox', file: null, linked: true, copyFolder: null, keyFile: null }
     expect(app.linked()).toBe(true)
     expect(app.swipesOn()).toBe(true)
     app.settings = settings({ swipes: false })

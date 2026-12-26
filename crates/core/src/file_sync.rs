@@ -125,7 +125,7 @@ pub(crate) fn sync(file: &FileStore, remote: &dyn Remote, store: &Store, session
     }
     let mut taken = None;
     for _ in 0..ATTEMPTS {
-        let hooks = Hooks::new(working, &remote_bak, store, session);
+        let hooks = Hooks::new(working, &remote_bak, session);
         let pass = match engine.sync_file(&dataset, file.store.as_ref(), &file.path, &hooks) {
             // Not linked yet in SyncKit (just linked, or linked before the
             // app synced through it), or the remote file is gone.
@@ -174,7 +174,7 @@ fn failure(e: StoreError, file: &FileStore) -> SyncError {
 
 /// How a database not linked in SyncKit yet links with the remote file, from
 /// the app's sync state: the person's choice when linking
-/// ([crate::sync::link]), or, for a database the app synced before, which
+/// ([crate::sync::choose_again]), or, for a database the app synced before, which
 /// side changed since. A remote file gone is put back.
 fn link_choice(unlinked: &Synced, working: &Path, state: &store::Remote, remote: &dyn Remote) -> Link {
     if *unlinked == Synced::Missing {
@@ -194,15 +194,13 @@ fn link_choice(unlinked: &Synced, working: &Path, state: &store::Remote, remote:
     }
 }
 
-/// After a pass that left both sides equal: what the person chose when linking
-/// another database is done, so the next file of another one is asked about,
-/// and the ids are those of the database as it is now.
+/// After a pass that left both sides equal: the ids are those of the database
+/// as it is now.
 fn settle_identity(store: &Store, session: &Session, working: &Path) -> std::io::Result<()> {
     let now = session.read(|v| v.identity()).ok();
     store.update_if(|s| {
         let Some(known) = s.databases.iter_mut().find(|d| d.file == working) else { return false };
-        let agreed = known.agreed.take().is_some();
-        now.is_some_and(|now| known.remember_ids(&now)) || agreed
+        now.is_some_and(|now| known.remember_ids(&now))
     })
 }
 
@@ -242,7 +240,6 @@ struct Hooks<'a> {
     working: &'a Path,
     /// Where the remote file an upload replaces is kept.
     remote_bak: &'a Path,
-    store: &'a Store,
     session: &'a Session,
     read: RefCell<Option<Read>>,
     /// What taking the remote file did, with the entries that differ.
@@ -256,8 +253,8 @@ struct Hooks<'a> {
 }
 
 impl<'a> Hooks<'a> {
-    fn new(working: &'a Path, remote_bak: &'a Path, store: &'a Store, session: &'a Session) -> Self {
-        Hooks { working, remote_bak, store, session, read: RefCell::default(), taken: RefCell::default(), problem: RefCell::default(), in_step: RefCell::default() }
+    fn new(working: &'a Path, remote_bak: &'a Path, session: &'a Session) -> Self {
+        Hooks { working, remote_bak, session, read: RefCell::default(), taken: RefCell::default(), problem: RefCell::default(), in_step: RefCell::default() }
     }
 
     /// Stops the pass with `problem`, which [sync] gives.
@@ -280,10 +277,9 @@ impl<'a> Hooks<'a> {
         fs::read(self.working).map_err(|e| self.fail(SyncError::Failed(format!("Cannot read the working copy: {e}"))))
     }
 
-    /// Whether a remote file is this database, or one the person chose to link it with.
+    /// Whether a remote file is this database.
     fn is_same(&self, theirs: &Identity) -> bool {
-        let agreed = || self.store.read(|s| s.databases.iter().any(|d| d.file == self.working && d.has_agreed(theirs)));
-        self.session.read(|v| v.identity().is_same(theirs)).unwrap_or(false) || agreed()
+        self.session.read(|v| v.identity().is_same(theirs)).unwrap_or(false)
     }
 
     fn unsaved(&self) -> bool {

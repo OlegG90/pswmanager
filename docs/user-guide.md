@@ -528,17 +528,25 @@ background, so the phone does not sync on its own while it is closed.
 | Every 5 minutes while the app is open | the app checks for changes (*Settings → Sync → Check for changes*) |
 | You pull the list down or tap **Sync now** | it syncs |
 
-- **The status line** at the bottom: *Synced 12:04*, *Syncing…*, *Changes waiting — offline*, *Merged 3
-  entries from Dropbox*, *Sign in to Dropbox again*… Tap it for the **sync sheet**: the last result, the
-  file in the store, the entries the last merge touched, and *Sync now*.
+- **Every service has it**: the database is kept in every service you connect, so if one is out of reach the others go
+  on. Connect more in *Settings → Sync* → **Connect a service…**: Dropbox, OneDrive, Google Drive or a WebDAV server.
+- **The status line** at the bottom: *Synced 12:04*, *Syncing…*, *Synced with 2 of 3 — WebDAV offline*, *Changes
+  waiting — offline*, *Merged 3 entries from Dropbox*, *Dropbox: sign in again*… Tap it for the **sync sheet**: each
+  service with how your database stands there, and *Sync now*.
 - **Offline** is fine: you keep working, and the changes go up later.
 - **Conflicts**: if you edited the same entry on two devices, the newer change wins and the other goes
   into the entry's history, so nothing is lost.
-- **Settings → Sync** shows where the database syncs and the visible copy's folder, and offers:
-  - **Stop syncing…** — e.g. when the store can't be reached. The visible copy becomes the database's
-    file, so nothing is lost; the file in the store is left alone.
-  - **Sync with Dropbox… / OneDrive… / Google Drive…** — for a database that syncs with no store: merge
-    it with a file in the store, or upload it there as a new one.
+- **Another database is already in a service** under the same name: the app asks whether to **merge both** or to replace
+  one of them (it suggests the older one). A copy of the one replaced stays inside the app. *Not now* leaves both as
+  they are; **Decide…** on the service's sheet asks again.
+- **The file there has another password**: enter it, or replace the file if you don't know it.
+- **Settings → Sync** lists the services; tap one for what you can do with it:
+  - **Sign in** when its sign-in ran out.
+  - **Choose another file…** when your database has another file name there.
+  - **Disconnect…** stops syncing with it and signs out; the file there stays. After the last service, the visible copy
+    on the phone becomes the database's file, so nothing is lost.
+- **Sync this database** (there too), turned off, leaves the files in the services as they are.
+- **Copy on this phone** (or **File on this phone**, for a local file) shows where it is; tap it to choose another place.
 
 ## 9. Fill in logins in other apps and websites
 
@@ -630,8 +638,8 @@ screens, never in a web page or another app.
 | **General** | **Locking** (in the background, screen off, without a touch); **Unlock** (*Unlock with fingerprint*, how often the master password is asked: 1 to 90 days); **Autofill**; **Screen** (*Allow screenshots*); **Clipboard** (*Clear after copying*: 5 to 120 seconds) |
 | **Appearance** | theme (as the phone, light or dark), *Download site icons*, *Swipes on the list* |
 | **Database** | the master password and key file, the database's name and description, the default user name, how much history to keep, the encryption (with a **Test** of how long an unlock takes on this phone) |
-| **Sync** | where it syncs, the visible copy's folder, *Check for changes*, *Sync now*, *Stop syncing…* or *Sync with …* |
-| **Modules** | **Stores**: turn off a cloud store you don't use (it is no longer offered); the one the database syncs with stays on until it stops syncing there. **Autofill categories**: *Logins* and *Cards*, each on or off |
+| **Sync** | the services and how the database stands in each, *Connect a service…*, *Sync now*, *Sync this database*, the visible copy's folder, *Check for changes* |
+| **Modules** | **Stores**: turn off a cloud store you don't use (it is no longer offered); a connected one stays on until you disconnect it. **Autofill categories**: *Logins* and *Cards*, each on or off |
 | **About** | the version, the GitHub repository |
 
 - What is on the **Database** tab is kept inside the database file, so the PC and KeePassXC see it too.

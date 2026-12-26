@@ -103,8 +103,8 @@ export type ServiceAnswer = 'merge' | 'keepOurs' | 'useTheirs'
 
 /** Where joining a database with a service got to. */
 export type Step =
-  /** `kept`: the copy of a file that gave way; `leftover`: the file chosen by hand, to delete or leave. */
-  | { step: 'joined'; kept: string | null; leftover: string | null }
+  /** `kept`: the copies of the files that gave way; `leftover`: the file chosen by hand, to delete or leave. */
+  | { step: 'joined'; kept: string[]; leftover: string | null }
   | { step: 'key'; question: Question }
   | { step: 'database'; question: Question }
   | { step: 'several'; message: string }
@@ -131,14 +131,8 @@ export interface CloudFile {
   name: string
 }
 
-/** What the window shows about syncing. */
-export interface SyncStatus {
-  /** False for a database that syncs with no service: nothing to show. */
-  remote: boolean
-  busy: boolean
-  text: string
-  /** The last sync did not finish: offline or an error. */
-  problem: boolean
+/** How the current database syncs, beside what the last sync did. */
+export interface SyncOverview {
   /** The current database's name in every service; null without a database. */
   syncName: string | null
   /** *Sync this database* is off. */
@@ -146,6 +140,16 @@ export interface SyncStatus {
   /** The person agreed that databases go to every service, or had nothing to agree to. */
   agreed: boolean
   services: ServiceStatus[]
+}
+
+/** What the window shows about syncing. */
+export interface SyncStatus extends SyncOverview {
+  /** False for a database that syncs with no service: nothing to show. */
+  remote: boolean
+  busy: boolean
+  text: string
+  /** The last sync did not finish: offline or an error. */
+  problem: boolean
 }
 
 /** The current database's backup; times are seconds since 1970. */

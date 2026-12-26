@@ -90,21 +90,21 @@ pub enum Offer<'a> {
     /// The entries in use holding the text in their title, user name or URLs,
     /// to pick one for a login no entry is for yet (#270).
     Search(&'a str),
-    /// The entries a login an app offers to save can update: `{entries, cloud}`,
-    /// `cloud` when the database syncs with a cloud store (an upload then waits for a network).
-    LoginChoices { asking: &'a Asking, cloud: bool },
+    /// The entries a login an app offers to save can update: `{entries, network}`,
+    /// `network` when an upload can do nothing without one.
+    LoginChoices { asking: &'a Asking, network: bool },
     /// Where a new passkey for a creation request can go: `{site, excluded,
-    /// entries, cloud}`; `excluded` when the database has one of the passkeys
+    /// entries, network}`; `excluded` when the database has one of the passkeys
     /// the site names (`excludeCredentials`: no second one then).
-    PasskeyChoices { request: &'a str, cloud: bool },
+    PasskeyChoices { request: &'a str, network: bool },
     /// The cards for a form's card fields (`[{id, title, summary}]`): the
     /// brand and last four only, never the full number or the code (#412).
     /// A card is not for one app or site; who asks must still be someone.
     Cards(&'a Asking),
     /// Where a card typed into a form can go (`{entries: [{id, title, summary,
-    /// same}], cloud}`): the cards in use, the one with the same `number`
+    /// same}], network}`): the cards in use, the one with the same `number`
     /// first (`same`); never a number or a code.
-    CardChoices { asking: &'a Asking, number: &'a str, cloud: bool },
+    CardChoices { asking: &'a Asking, number: &'a str, network: bool },
 }
 
 /// What is handed to who asks, from the entry the user picked.
@@ -201,32 +201,32 @@ impl Autofill {
                 let choices = if logins_off { Vec::new() } else { self.session.read(|v| LoginFiller::candidates(v, query))? };
                 listed(choices)
             }
-            Offer::LoginChoices { asking, cloud } => {
+            Offer::LoginChoices { asking, network } => {
                 let place = asking.place()?;
                 let entries = if logins_off { Vec::new() } else { self.session.read(|v| LoginFiller::choices(v, &place))? };
-                Ok(Answer::Ok(json!({ "entries": entries, "cloud": cloud })))
+                Ok(Answer::Ok(json!({ "entries": entries, "network": network })))
             }
             Offer::Cards(asking) => {
                 asking.place()?;
                 let cards = if self.filler_off("card") { Vec::new() } else { self.session.read(|v| v.cards())? };
                 serde_json::to_value(cards).map(Answer::Ok).map_err(|e| Answer::failed(e.to_string()))
             }
-            Offer::CardChoices { asking, number, cloud } => {
+            Offer::CardChoices { asking, number, network } => {
                 asking.place()?;
                 if self.filler_off("card") {
                     return Err(Answer::failed(CARDS_OFF));
                 }
                 let entries = self.session.read(|v| v.cards_for_save(number))?;
-                Ok(Answer::Ok(json!({ "entries": entries, "cloud": cloud })))
+                Ok(Answer::Ok(json!({ "entries": entries, "network": network })))
             }
-            Offer::PasskeyChoices { request, cloud } => {
+            Offer::PasskeyChoices { request, network } => {
                 let (rp_id, site) = webauthn::creation_site(request).ok_or(NO_SITE)?;
                 let excluded = webauthn::excluded_ids(request);
                 let (excluded, entries) = self.session.read(|v| {
                     let has_one = !excluded.is_empty() && !v.passkeys_for(&rp_id, &excluded).is_empty();
                     (has_one, v.entries_for_new_passkey(&rp_id))
                 })?;
-                Ok(Answer::Ok(json!({ "site": site, "excluded": excluded, "entries": entries, "cloud": cloud })))
+                Ok(Answer::Ok(json!({ "site": site, "excluded": excluded, "entries": entries, "network": network })))
             }
         })
     }
@@ -684,9 +684,9 @@ mod tests {
         let mail = app("com.example.mail", b"mail's certificate");
         assert_eq!(autofill.offer(Offer::Logins(&mail)), Answer::failed(LOCKED));
         assert_eq!(autofill.offer(Offer::Search("mail")), Answer::failed(LOCKED));
-        assert_eq!(autofill.offer(Offer::LoginChoices { asking: &mail, cloud: true }), Answer::failed(LOCKED));
+        assert_eq!(autofill.offer(Offer::LoginChoices { asking: &mail, network: true }), Answer::failed(LOCKED));
         let create = r#"{"rp": {"id": "shop.example"}, "user": {"id": "dQ", "name": "bob"}, "challenge": "Yw"}"#;
-        assert_eq!(autofill.offer(Offer::PasskeyChoices { request: create, cloud: true }), Answer::failed(LOCKED));
+        assert_eq!(autofill.offer(Offer::PasskeyChoices { request: create, network: true }), Answer::failed(LOCKED));
         assert_eq!(autofill.answer("any", Give::Login { asking: &mail, confirmed: false }), Answer::failed(LOCKED));
         let save = Save::Login { id: None, asking: &mail, confirmed: false, title: "Mail", username: "alice", password: "pw" };
         assert_eq!(autofill.save(save), Answer::failed(LOCKED));
@@ -720,8 +720,8 @@ mod tests {
         assert_eq!(autofill.answer(&offered[0], Give::Login { asking: &Asking::default(), confirmed: false }), Answer::failed(UNKNOWN_APP));
 
         // Offered again to save, with whether the upload waits for a network.
-        let choices = given(autofill.offer(Offer::LoginChoices { asking: &mail, cloud: true }));
-        assert_eq!((choices["entries"][0]["id"].as_str(), &choices["cloud"]), (Some(offered[0].as_str()), &json!(true)));
+        let choices = given(autofill.offer(Offer::LoginChoices { asking: &mail, network: true }));
+        assert_eq!((choices["entries"][0]["id"].as_str(), &choices["network"]), (Some(offered[0].as_str()), &json!(true)));
         let save = Save::Login { id: Some(&offered[0]), asking: &mail, confirmed: false, title: "", username: "", password: "pw-2" };
         assert_eq!(autofill.save(save), Answer::Ok(Value::Null));
         assert_eq!(given(autofill.answer(&offered[0], Give::Login { asking: &mail, confirmed: false }))["password"], "pw-2");
@@ -789,7 +789,7 @@ mod tests {
         assert_eq!(card, json!({ "name": "Erin Example", "number": "4111 1111 1111 1111", "expiry": "12/30", "code": "123" }));
 
         // The same number again: that card comes first, and an update keeps one entry.
-        let choices = given(autofill.offer(Offer::CardChoices { asking: &shop, number: "4111111111111111", cloud: false }));
+        let choices = given(autofill.offer(Offer::CardChoices { asking: &shop, number: "4111111111111111", network: false }));
         assert_eq!((choices["entries"][0]["id"].as_str(), choices["entries"][0]["same"].as_bool()), (Some(id.as_str()), Some(true)));
         assert!(!choices.to_string().contains("4111111111111111"), "never the number");
         given(save(Some(&id), TypedCard { name: "", number: "4111111111111111", expiry: "01/31", code: "456" }));
@@ -836,7 +836,7 @@ mod tests {
         autofill.set_disabled(HashSet::from(["fillers:login".to_string()]));
         assert!(ids(autofill.offer(Offer::Logins(&mail))).is_empty());
         assert!(ids(autofill.offer(Offer::Search("mail"))).is_empty());
-        let choices = given(autofill.offer(Offer::LoginChoices { asking: &mail, cloud: false }));
+        let choices = given(autofill.offer(Offer::LoginChoices { asking: &mail, network: false }));
         assert!(choices["entries"].as_array().unwrap().is_empty());
         let refused = Answer::failed(LOGINS_OFF);
         assert_eq!(autofill.answer(&offered[0], Give::Login { asking: &mail, confirmed: false }), refused);
@@ -908,8 +908,8 @@ mod tests {
         let shop = app("com.example.shop", b"the shop's certificate");
         let create = r#"{"rp": {"id": "shop.example", "name": "Shop"}, "user": {"id": "dQ", "name": "bob"}, "challenge": "Yw"}"#;
 
-        let choices = given(autofill.offer(Offer::PasskeyChoices { request: create, cloud: false }));
-        assert_eq!(choices, json!({ "site": "Shop", "excluded": false, "entries": [], "cloud": false }));
+        let choices = given(autofill.offer(Offer::PasskeyChoices { request: create, network: false }));
+        assert_eq!(choices, json!({ "site": "Shop", "excluded": false, "entries": [], "network": false }));
         let made = given(autofill.save(Save::Passkey { id: None, request: create, asking: &shop }));
         let made: Value = serde_json::from_str(made.as_str().unwrap()).unwrap();
         assert_eq!(changes.load(Ordering::SeqCst), 1, "the new passkey goes up");
@@ -919,7 +919,7 @@ mod tests {
         let offered = ids(autofill.offer(Offer::Passkeys(sign_in)));
         assert_eq!(offered.len(), 1);
         let again = format!(r#"{{"rp": {{"id": "shop.example"}}, "user": {{"id": "dQ", "name": "bob"}}, "challenge": "Yw", "excludeCredentials": [{{"type": "public-key", "id": "{}"}}]}}"#, made["id"].as_str().unwrap());
-        assert_eq!(given(autofill.offer(Offer::PasskeyChoices { request: &again, cloud: true }))["excluded"], json!(true));
+        assert_eq!(given(autofill.offer(Offer::PasskeyChoices { request: &again, network: true }))["excluded"], json!(true));
 
         let signed = given(autofill.answer(&offered[0], Give::Passkey { request: sign_in, asking: &shop }));
         let signed: Value = serde_json::from_str(signed.as_str().unwrap()).unwrap();

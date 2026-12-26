@@ -43,8 +43,9 @@ landscape. Importing from another password manager (#152) and exporting to one (
 
 ## The database on the phone
 
-One database at a time. It is either **synced** with a cloud store (Dropbox from stage A1, OneDrive and
-Google Drive from A4) or a **local file** without a cloud.
+One database at a time. It is **synced** with every connected service (a cloud store or a WebDAV folder, see
+*Syncing with every connected service*), or it is a **local file**, which syncs with the services too once some are
+connected.
 
 Android's file access gives documents, not paths, and a document cannot be renamed over. So in both cases
 the core works, as on Windows, on a **working copy** in the app's private storage (with its `.bak` and
@@ -52,8 +53,8 @@ the core works, as on Windows, on a **working copy** in the app's private storag
 
 ### A synced database and its visible copy
 
-The working copy syncs with the remote file in the store, as on Windows. Besides it, the database is kept
-as a **visible file** the user can see and back up:
+The working copy syncs with its file in each service, as on Windows. Besides them, a database without a file of its
+own on the phone is kept as one **visible file** the user can see and back up:
 
 - It lives in a folder the user picks **once** with Android's folder picker (Storage Access Framework);
   the picker starts in `Documents`. The app keeps the permission for that folder (a persisted URI
@@ -61,10 +62,13 @@ as a **visible file** the user can see and back up:
   permission (`MANAGE_EXTERNAL_STORAGE`) is asked for.
 - After every save and every sync that changed the working copy, the working copy is written there (in
   place, read back). Offline changes reach it at once, so it always holds the latest state, also what has
-  not reached the store yet. A sync that changed nothing leaves the file alone (it is not even read), so a
+  not reached the services yet. A sync that changed nothing leaves the file alone (it is not even read), so a
   copy the user removed is made again, and one something else changed is reported, with the next change.
-- It is a **copy for the user**, never read back: Keepass2Android and the PC use the store itself. If
+- It is a **copy for the user**, never read back: Keepass2Android and the PC use the services. If
   something else changed it since the app last wrote it, the app does not overwrite it and says so.
+- When the **last service is disconnected**, it becomes the database's own file, synced like a local file: changes it
+  lacks go there, and nothing is lost. It stays that file when services are connected again. Without a copy the
+  database stays in the app only, until a folder is chosen for it.
 - A file of the same name already in the folder at first run is kept as `<name>.kdbx.bak` before it is
   replaced, and the screen says so first.
 
@@ -85,7 +89,7 @@ straight away; the APK on the GitHub Release keeps the option.
 
 **Open a local file** picks an existing `.kdbx` anywhere Android's file picker reaches (the phone, an SD
 card, a folder another program syncs), with a persisted permission for that one file. That document is the
-database's **remote file**, synced with the working copy by the same rules as a cloud store or a LAN folder
+database's **own file**, synced with the working copy by the same rules as a cloud store or a LAN folder
 on Windows (*Synchronisation with a remote store* in `spec.md`). Android's pickers refuse some folders for
 every app (one named *Data*, say): with **All files access** turned on for PswManager (asked for only then,
 as for a key file), the phone's folders are browsed in the app instead, and the file chosen is synced by its
@@ -94,15 +98,15 @@ path, as a LAN folder's file is on Windows (through SyncKit's folder store, as t
 - Its revision is the hash of its content (Android's modification times and sizes cannot always tell an
   edit), so a change made elsewhere — Keepass2Android, Syncthing, another app — is seen at the next sync.
 - It syncs at the moments in *Synchronisation* below: unlock, coming to the front, after a change, going
-  to the background, and every few minutes in front; syncing by hand (*Sync now*, the pull) is for a cloud
-  store only. No network is needed, so it is always "online".
+  to the background, and every few minutes in front; syncing by hand (*Sync now*, the pull) is there once a
+  service is connected. No network is needed, so it is always "online".
 - **Access withdrawn:** Android takes the app's access to a picked document back when the file is deleted or
   renamed in its Files app, even if a file of that name is put there again. The sync then says *PswManager no
   longer has access to base.kdbx: choose the file again*; the database stays usable, its changes wait, and the
   file is not touched. SyncKit hears of it as `SignIn` (its spec §4.6), so the background job does not keep
   trying.
-- **Choose the file again…** (Settings › Sync, and the *Sync* sheet after a sync that went wrong) picks the
-  file anew, by the same pickers as *Open a local file*. The same file is only reached again: changes waiting
+- **Choosing the file again** (*File on this phone* in Settings › Sync and in the *Sync* sheet, which also has
+  **Choose the file again…** after a sync that could not use it) picks the file anew, by the same pickers as *Open a local file*. The same file is only reached again: changes waiting
   go up as before. Another one (the file was moved) takes its place and is merged; it must open with the
   database's key. A database that locked behind the picker keeps the choice and merges at the next unlock.
   A file that is another database is refused.
@@ -117,6 +121,8 @@ path, as a LAN folder's file is on Windows (through SyncKit's folder store, as t
 ## First run
 
 The screens in the mockups `1a`–`1d`:
+
+More services can be connected later, in *Settings → Sync*.
 
 1. **Choose your database:** *Sync with Dropbox*, *Sync with OneDrive*, *Sync with Google Drive* (stage A4),
    *Sync with WebDAV*, *Open a local file*, or **Create a new database** (#146): a name and a master password (twice, with the
@@ -169,7 +175,7 @@ As in the mockups `2a`–`5a`.
   search as on Windows: title, user name, URL, tags, notes, within the chosen group or tag) and, from
   stage A2, **+** under it for a new entry (in *Templates*, a new template; see *Templates*). The sync status line stays at the bottom; only the entries scroll. Pull
   down to sync. Syncing by hand (*Sync now* here, in the sync sheet and in *Settings → Sync*, and the pull)
-  needs a cloud store linked: without one *Sync now* looks disabled and, tapped, says sync is set up in
+  needs a connected service: without one *Sync now* looks disabled and, tapped, says sync is set up in
   *Settings → Sync*, the pull does nothing and the others are not shown (#225, #226). A local file still
   syncs at the moments in *Synchronisation*.
 - **Swipes on the list** (#194): a swipe to the right brings the drawer in from the left, a swipe to the
@@ -303,9 +309,9 @@ shows that more are hidden that way, and a tap on it scrolls there.
 |---|---|
 | General | locking, screenshots and the clipboard (see *Security behaviour*); biometric unlock and how often the master password is asked (stage A3); **Autofill**: whether PswManager is the phone's autofill service, and Android's choice of it (see *Autofill*) |
 | Appearance | theme; download site icons; swipes on the list (#194) |
-| Database | kept in the database file, as on Windows (`spec.md` *Database settings*, #193): first the **master password and key file** (below), then name, description, default user name, history limits (lowering one says how many versions go first), and the **encryption** (cipher and key derivation, with a **Test** that times an unlock on this phone and a warning when it is heavy for a phone). Each change is saved and synced like an edit. The **master password and key file** too, as on Windows: the current master password first, then a new one (typed twice, with the strength, the eye on the first field and the rules for a new master password, #224) and / or a key file chosen in a folder, or a **new key file** the app makes in a folder (as Windows' *New…*), or none. Android's pickers refuse some folders for every app (one named *Data*, say), so a key file is reached through a folder: Android's folder picker (the app then lists its files), or, with **All files access** turned on for PswManager (asked for only here, never needed otherwise; not in the Google Play build, see *Files and folders on the phone*), the app's own view of the phone's folders; the key file stays where it is and only it is read; after a confirmation that other devices will need the new key, a synced database syncs first and goes up at once after. The phone unlocks with the new key file from then on, and the key sealed for fingerprint unlock goes (sealed again at the next unlock with the password). When **another device** changed the key, the sync finds it and the **new key** screen opens by itself, as Windows' dialog does (*Not now* keeps working with the phone's copy, whose changes wait; the toolbar's key and the sync sheet's **Enter the new key…** offer it again): the remote file is synced with the key given (refused when it does not open it either), and the phone takes it from then on, as on Windows (a copy that says it changed back to a key the phone was moved off is asked for the same way, never followed by itself) |
-| Sync | where it syncs and the visible copy's folder; how often to check for changes; with a cloud store linked, **Sync now** and **Stop syncing** (e.g. when the store cannot be reached or the account has a problem), the one way out as on Windows (#225): the visible copy becomes the database's file, synced like a local file, so changes it lacks go there and nothing is lost; without a copy the database stays in the app only. The remote file is left alone and the store's account stays signed in. A database that syncs with no cloud store (stopped, or a local file) has **Sync with Dropbox…**, **Sync with OneDrive…** and **Sync with Google Drive…**: a file in the app's folder is merged with it (changes on both sides kept), or it is uploaded there as a new file; a copy stopping made the database's file is its visible copy again. Another database is *Use another database…* on the unlock screen (it signs the store's account out) |
-| Modules | the **cloud stores** and the **autofill categories** (logins, cards), each with its switch, its label and hint from the core's registry (#412); see *Modules*. A folder and a document are how the app reaches a file at all and cannot be turned off; a store the database syncs with stays on (its switch disabled, with why) until it stops syncing there. The import and export formats are not offered: turning one off only loses a feature |
+| Database | kept in the database file, as on Windows (`spec.md` *Database settings*, #193): first the **master password and key file** (below), then name, description, default user name, history limits (lowering one says how many versions go first), and the **encryption** (cipher and key derivation, with a **Test** that times an unlock on this phone and a warning when it is heavy for a phone). Each change is saved and synced like an edit. The **master password and key file** too, as on Windows: the current master password first, then a new one (typed twice, with the strength, the eye on the first field and the rules for a new master password, #224) and / or a key file chosen in a folder, or a **new key file** the app makes in a folder (as Windows' *New…*), or none. Android's pickers refuse some folders for every app (one named *Data*, say), so a key file is reached through a folder: Android's folder picker (the app then lists its files), or, with **All files access** turned on for PswManager (asked for only here, never needed otherwise; not in the Google Play build, see *Files and folders on the phone*), the app's own view of the phone's folders; the key file stays where it is and only it is read; after a confirmation that other devices will need the new key, a synced database syncs first and goes up at once after. The phone unlocks with the new key file from then on, and the key sealed for fingerprint unlock goes (sealed again at the next unlock with the password). When **another device** changed the key, the sync finds it: in a service it asks as for any file on another key (*Syncing with every connected service*); for the database's own file on the phone the **new key** screen opens by itself, as Windows' dialog does (*Not now* keeps working with the phone's copy, whose changes wait; the toolbar's key and the sync sheet's **Enter the new key…** offer it again): the file is synced with the key given (refused when it does not open it either), and the phone takes it from then on, as on Windows (a copy that says it changed back to a key the phone was moved off is asked for the same way, never followed by itself) |
+| Sync | the **services**, each with how the database stands there and a sheet of its own, **Connect a service…** and **Sync now**; **Sync this database**; the visible copy's folder, or the database's own file on this phone; how often to check for changes. See *Syncing with every connected service*. Another database is *Use another database…* on the unlock screen |
+| Modules | the **cloud stores** and the **autofill categories** (logins, cards), each with its switch, its label and hint from the core's registry (#412); see *Modules*. A folder and a document are how the app reaches a file at all and cannot be turned off; a connected store stays on (its switch disabled, with why) until it is disconnected. The import and export formats are not offered: turning one off only loses a feature |
 | About | version; database format (KDBX 4.1); a link to the GitHub repository, opened in the browser |
 
 The phone's own settings belong to this phone; they are not synced with the PC (the Database tab's are the file's). Their names, defaults and limits are the
@@ -518,25 +524,27 @@ background.
 | Unlock (including after start) | yes; the working copy shows at once, the list updates when the sync finishes |
 | The app comes back to the front, unlocked, more than 1 min after the last sync | yes |
 | An entry is created, edited or deleted (stage A2) | upload about 10 s after the last such change (tags and the star alone wait for the next sync, as on Windows) |
-| The app goes to the background with changes not uploaded | an upload at once; if Android stops it, a WorkManager job (needs a network for a cloud store) uploads the working copy later |
+| The app goes to the background with changes not uploaded | an upload at once; if Android stops it, a WorkManager job (once there is a network, when every file it goes to is in a service) uploads the working copy later |
 | Lock (by hand or on its own) | an upload only, as on Windows: a merge waits for the next unlock; the WorkManager job too when changes are waiting |
-| Pull down on the list, or **Sync now** | yes, with a cloud store linked |
-| While the app is in front and unlocked | the remote revision is checked every 5 min (1–60, or off), as on Windows: timed by the backend from the last sync's end, checked every 10 s (#388) |
+| Pull down on the list, or **Sync now** | yes, with a service connected |
+| While the app is in front and unlocked | every service is checked every 5 min (1–60, or off), as on Windows: timed by the backend from the last sync's end, checked every 10 s (#388) |
 
-- The background upload never needs the database's key: it uploads the encrypted working copy, conditional
-  on the remote revision. If the remote file changed meanwhile, the upload stops and the merge waits for the
-  next unlock.
+- The background upload never needs the database's key: it uploads the encrypted working copy to each
+  service that lacks its changes, conditional on the revision of the file there. A file that changed meanwhile is left
+  alone: the merge waits for the next unlock.
   - The job runs the same Rust code through JNI. With the app alive in the process it is the app's own upload
     (after a sync that runs); in a process Android started for the job, the core reaches the Keystore and the
     picked documents through plain Kotlin classes (`Keystore.kt`, `DocumentIo.kt`), as the plugins do.
-  - It is tried again only when it was offline or failed, ten times at most (WorkManager's backoff from a
-    minute); waiting for the unlock or for signing in to the store again is left for the app. A job already
+  - It is tried again only when a service was offline or failed, ten times at most (WorkManager's backoff from a
+    minute), and then only with the services that still lack the changes. A database with a file of its own on the phone
+    needs no network for that one: the job runs without one first, and what is left waits for a network. Waiting for the unlock or for signing in to the store again is left for the app. A job already
     waiting or running is kept: it sends whatever is waiting when it runs.
 - **Offline:** everything works on the working copy; the status says changes are waiting.
-- **Status line** (bottom of the list) with the same texts as on Windows: *Synced 12:04*, *Syncing…*,
-  *Changes waiting — offline*, *Merged 3 entries from Dropbox*, *Sign in to Dropbox again*, or the error.
-  Tapping it opens the **Sync** sheet: the last result, the remote file, the working copy, the entries the
-  last merge touched, and *Sync now*. A sync error never blocks reading or editing.
+- **Status line** (bottom of the list) with the same texts as on Windows (*Status* in *Syncing with every connected
+  service*, `spec.md`), and *Syncing…*. The database's own file on the phone is not counted among the services and goes
+  by its name: *base.kdbx has another password*. Tapping the line opens the **Sync** sheet: the last result, each
+  service with how the database stands there (one that needs the person opens its sheet), the copy or the file on this
+  phone, and *Sync now*. A sync error never blocks reading or editing.
 
 ### Connecting a cloud account
 
@@ -557,37 +565,43 @@ background.
   (#439, *Connecting a cloud account* in `spec.md`); the sign-in above stays the app's, and SyncKit renews
   the access token with the refresh token kept here.
 - The refresh token is kept in the app's private storage, **encrypted with a key in the Android Keystore**
-  (not bound to a biometric, so the background upload can use it). *Use another database…* deletes it; the
-  working copy stays.
+  (not bound to a biometric, so the background upload can use it). *Disconnect…* and *Use another database…* delete it.
 - **A WebDAV server** is connected to as on Windows (*WebDAV* in `spec.md`): a sheet asks for the folder's
   address, the user name and the password instead of the browser, and they are kept, encrypted the same
-  way, once the server has listed the folder with them. From then on it is one more store, with a working
-  copy and a visible copy like a cloud's; the sync sheet's *Sign in* asks for them again when the server
-  turns the password down. The store's sheet in *Settings → Sync* has *Another folder or login…*, which
-  opens the sheet again with the address and user name kept, and *Disconnect* there. A server on the home network (a private address, or a name without a domain or
+  way, once the server has listed the folder with them. From then on it is one more service; its sheet's *Sign in* asks for them again when the server
+  turns the password down, and *Another folder or login…* there opens the form with the address and user name kept.
+  A server on the home network (a private address, or a name without a domain or
   under `.local`, `.lan`, `.home.arpa`) needs Android 17's *local network* permission (in *Nearby
   devices*), asked when it is connected to: without it Android drops the connection, which looks like a
   server that does not answer. A Tailscale address goes through its VPN and needs none.
 
-### Syncing with every connected service (planned)
+### Syncing with every connected service
 
-**Not in the app yet** (Windows has it). The database will sync with every connected service instead of one store; the rules are in
-*Syncing with every connected service* in `spec.md`, and the screens in
-[design/sync-every-service.html](design/sync-every-service.html). They win over the rest of this document where the two
-differ (*Stop syncing*, *Sync with Dropbox…* and the others, syncing by hand). What differs on the phone:
+The database syncs with every connected service. The rules, the questions and the status texts are those of
+*Syncing with every connected service* in `spec.md`; the screens were designed in
+[design/sync-every-service.html](design/sync-every-service.html). What differs on the phone:
 
 - **Services** are the clouds and the WebDAV folder. The first run still picks one, and the file in it;
-  the rest are connected in *Settings → Sync*.
-- **A local file** keeps its document as the remote file and syncs with the connected services besides. The
-  document is this database's own, not a service: it is not offered to another database. Its name is the
-  sync name, which *Choose the file again…* does not change.
-- **The visible copy** stays one, whatever the number of services. When the last service is disconnected, it
-  becomes the database's file, as after *Stop syncing* now.
-- **The background upload** sends the working copy to every service that lacks it, each conditional on its own
-  revision. A service it could not reach is tried again alone; one whose file changed, or that has not been
-  joined yet, waits for the next unlock.
-- **The status line** and the *Sync* sheet show the services as on Windows; *Sync now* and the pull sync with all.
-- *Use another database…* signs out of every service, as it does now of the one.
+  the rest are connected in *Settings → Sync* with **Connect a service…**, which offers those not connected yet and not
+  turned off in *Modules*. The database goes there at once.
+- **A service's sheet** (a tap on its row) has what there is to do: *Sign in*, *Enter key…* or *Decide…* while it
+  needs that, *Choose another file…*, *Another folder or login…* for WebDAV, and *Disconnect…*, which signs out and
+  leaves the file there as it is.
+- **A local file** keeps its document as the database's own file and syncs with the connected services besides. The
+  document is no service: it is not offered to another database, and *Sync this database* turned off leaves it syncing.
+  The database's name in the services does not change when the file is chosen again.
+- **The visible copy** stays one, whatever the number of services (*A synced database and its visible copy*). It is
+  written while *Sync this database* is off too.
+- **Questions** come up in a sheet over the list, each once per unlock and only while nothing else is open there; after
+  that the service's sheet has them. The copy of a file that gives way is kept in the app's private storage, beside the
+  working copy; the app has no screen to get it out yet.
+- **The key** given for a service's file may use the key file the phone has, another one, or none. When the database takes
+  that key, the phone unlocks with it from then on, as after the *new key* screen.
+- **After the update** the store the database synced with becomes the one service, so there is nothing to ask. Should
+  something change (a service connected before the person agreed), the app asks at the unlock: **Start** or **Later**.
+- *Use another database…* signs out of every service and deletes the working copy with the copies kept beside it. It is
+  refused while the database has changes that one of its files lacks (whether or not *Sync this database* is on), or
+  has no file outside the app, unless the visible copy holds everything.
 
 ## State
 
@@ -641,10 +655,10 @@ from them (a `Module` carrying its label and hint — the single source, no copy
 the first run and the Sync tab leave out a store turned off (their longer texts, naming the app's folder
 in each store, are the phone's own); and a per-device `disabledModules` setting, switched in *Settings → Modules* (the cloud
 stores and the autofill categories), turns a module off. A folder and a document cannot be turned off,
-nor a store the database syncs with (the core refuses the setting). Disabled means absent: a store that is off is not offered
+nor a connected store (the core refuses the setting). Disabled means absent: a store that is off is not offered
 in the first run or the Sync tab, and the backend refuses it before any sign-in; a file whose importer
 is off, or an export to a format that is off, is refused with that said; nothing new links to a store that is off, and a
-database synced there pauses, local-only, until the store is turned back on or syncing stops, its
+database synced there pauses, local-only, until the store is turned back on or disconnected, its
 status saying the store is turned off and that changes wait here (never "Synced"); the router reads the
 fillers' toggles again at each unlock, whether the database is unlocked in the app or from the autofill
 service, and as soon as a switch changes. The `CardFiller` pilot (Phase 3) is the `card`
@@ -670,7 +684,8 @@ policy (who asks, locked behaviour, limits, confirmations) stays in the core.
   `crates/core`; the Windows app's tests keep passing after A0 unchanged. The Android-only parts (SAF save,
   lifecycle triggers, Keystore) are thin and tested by hand.
 - **By hand on the phone, before a release:** first run with Dropbox, OneDrive, Google Drive and a local file;
-  Stop syncing and syncing with a store again; unlock;
+  a second service connected, one out of reach, a file of another database met there, each disconnected again (the
+  visible copy is then the file); unlock;
   search, view, copy and the clipboard clearing; TOTP; lock on background, screen off and inactivity;
   screenshots blocked, and shown once *Allow screenshots* is on (the window at once, other screens as they
   open); opening an attachment and its clean-up; sync at each moment of the table, offline and

@@ -5,12 +5,12 @@ import { busyButton, button, el, errorLine } from '../../../../src/dom'
 import { input, showHide, strengthMeter } from '../../../../src/editor-parts'
 import { formatSize } from '../../../../src/entry-text'
 import { masterPasswordProblem, masterRulesTip } from '../../../../src/master-password'
-import { api, type Cloud, type CloudFile, type Settings, type Status } from './api'
+import { api, type Settings } from './api'
 import { svgIcon } from './icons'
 import { app, applySettings, confirmSheet, backBar, iconButton, overlay, screen, screens, sheet, show, snack } from './page'
 import { keyFileChooser } from './phone-files'
+import { servicesTab } from './services'
 import { slide, type Sliding, swipes } from './slides'
-import { chooseAgainButton, clouds, filesIn, signIn, STORES } from './sync'
 
 // The settings screen and its tabs, with the screens they open (the key, the
 // encryption).
@@ -88,67 +88,6 @@ const minutes = (never: string): [number, string][] => [1, 2, 5, 10, 15, 30, 60,
 
 /** Where the settings screen goes back to. */
 let settingsBack = () => {}
-
-/** For a database synced with no cloud store: sync it with a file in a store
- *  (the two are merged) or upload it there. */
-function syncWithStore(): Node[] {
-  const link = async (cloud: Cloud, file: CloudFile | null) => {
-    try {
-      app.database = (await api.syncWithCloud(cloud, file)).database
-      app.syncLine = 'Syncing…'
-      snack(file ? `Merging with ${file.name} in ${STORES[cloud].name}…` : `Uploaded to ${STORES[cloud].name}`)
-      void settingsScreen(settingsBack)
-    } catch (e) {
-      snack(String(e))
-    }
-  }
-  const choose = async (cloud: Cloud) => {
-    const { name, folder } = STORES[cloud]
-    let files: CloudFile[]
-    try {
-      files = await filesIn(cloud)
-    } catch (e) {
-      snack(String(e))
-      return
-    }
-    sheet((close) => [
-      el('b', {}, `Sync with ${name}`),
-      el('p', { className: 'muted' }, `A file in ${folder} is merged with this database: changes on both sides are kept.`),
-      ...files.map((file) => button(file.name, `Merge with ${file.name}`, () => (close(), void link(cloud, file)), 'item')),
-      button('Upload as a new file', `Put this database into ${name}`, () => (close(), void link(cloud, null)), 'item'),
-      // The server's address and login are asked once; here they change.
-      ...(cloud === 'webdav'
-        ? [button('Another folder or login…', 'Change the WebDAV server, its folder or the login', () =>
-            (close(), void signIn(cloud).then(() => choose(cloud), (e) => snack(String(e)))), 'item')]
-        : []),
-    ])
-  }
-  return [el('h2', {}, 'Store'), ...clouds().map((cloud) => button(`Sync with ${STORES[cloud].name}…`, `Sync this database with ${STORES[cloud].name}`, () => void choose(cloud), 'wide'))]
-}
-
-/** Stop syncing, for a database synced with a cloud store: the one way out, as
- *  on Windows (#225). */
-function stopSyncing(current: NonNullable<Status['database']>): Node[] {
-  const store = current.syncedWith ?? 'the store'
-  const after = current.copyFolder
-    ? `From then on it syncs with its copy in ${current.copyFolder}, like a local file.`
-    : 'There is no copy on this phone: the database stays inside the app only.'
-  const stop = async () => {
-    try {
-      app.database = (await api.stopSyncing()).database
-      app.syncLine = ''
-      snack('Syncing stopped')
-      void settingsScreen(settingsBack)
-    } catch (e) {
-      snack(String(e))
-    }
-  }
-  return [
-    el('h2', {}, 'Store'),
-    button('Stop syncing…', 'Stop syncing with the store', () =>
-      confirmSheet(`Stop syncing with ${store}? The file there stays as it is. ${after}`, 'Stop syncing', () => void stop()), 'wide'),
-  ]
-}
 
 /** The settings kept in the database file (#193), as on Windows: each change
  *  is saved and synced like an edit. `saved` keeps what was saved; `redraw`
@@ -280,8 +219,9 @@ interface SettingsParts {
   fill: () => void
   /** Back where the settings came from, a field being typed in left first (so it is saved). */
   goBack: () => void
-  /** A sync brought another device's changes: the database's settings are read again. */
-  synced: () => void
+  /** A sync ended: the services stand anew, and when it brought another
+   *  device's changes the database's settings are read again. */
+  synced: (changed: boolean) => void
 }
 
 function settingsParts(s: Settings, back: () => void): SettingsParts {
@@ -304,7 +244,7 @@ function settingsParts(s: Settings, back: () => void): SettingsParts {
   }
   const fill = () => {
     bar.querySelectorAll('button').forEach((b, i) => b.classList.toggle('chosen', tabs[i][0] === settingsTab))
-    body.replaceChildren(...(settingsTab === 'database' ? databaseNodes() : settingsTab === 'modules' ? modulesNodes() : tab(settingsTab, app.settings ?? s)))
+    body.replaceChildren(...(settingsTab === 'database' ? databaseNodes() : settingsTab === 'modules' ? modulesNodes() : tab(settingsTab, app.settings ?? s, fill)))
   }
   const bar = el('nav', { className: 'tabs' }, ...tabs.map(([key, label]) => button(label, label, () => ((settingsTab = key), fill()), 'tab')))
   const goBack = () => {
@@ -318,7 +258,10 @@ function settingsParts(s: Settings, back: () => void): SettingsParts {
     tabs: bar,
     fill,
     goBack,
-    synced: () => {
+    synced: (changed) => {
+      // Shown again unless a choice is being made there.
+      if (settingsTab === 'sync' && !(document.activeElement instanceof HTMLSelectElement && body.contains(document.activeElement))) fill()
+      if (!changed) return
       kept = null
       // Shown again unless a field is being typed in.
       if (settingsTab === 'database' && !body.contains(document.activeElement)) fill()
@@ -336,7 +279,7 @@ export async function settingsScreen(back: () => void, drawn?: SettingsParts) {
   if (!app.settings) applySettings(await api.settings())
   const parts = drawn ?? settingsParts(app.settings!, back)
   show(parts.nodes, parts.goBack, 'settings-screen')
-  screens.onSynced((synced) => synced.changed && parts.synced())
+  screens.onSynced((synced) => parts.synced(synced.changed))
   parts.body.parentElement?.querySelector('.tabs .chosen')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
   // As they are now (another device or the tray may have changed one).
   // Redrawn only when one did, so a choice being made is not disturbed.
@@ -399,7 +342,7 @@ function moduleSwitch(m: Module, changed: (on: boolean) => void) {
 }
 
 /** A tab of the phone's own settings (the Database and Modules tabs are [databaseTab] and [modulesTab]). */
-function tab(which: Exclude<Tab, 'database' | 'modules'>, s: Settings): Node[] {
+function tab(which: Exclude<Tab, 'database' | 'modules'>, s: Settings, redraw: () => void): Node[] {
   switch (which) {
     case 'general':
       return [
@@ -425,13 +368,8 @@ function tab(which: Exclude<Tab, 'database' | 'modules'>, s: Settings): Node[] {
       ]
     case 'sync':
       return [
-        el('p', {}, app.database?.syncedWith ? `Syncs with ${app.database.syncedWith}` : 'Not synced'),
-        ...(app.database?.cloud ? [el('p', { className: 'muted' }, app.database.copyFolder ? `Copy on this phone: ${app.database.copyFolder}` : 'No copy on this phone yet')] : []),
-        choice('Check for changes', 'While the app is in front and unlocked', 'syncEveryMinutes', s.syncEveryMinutes, minutes('Off')),
-        ...(app.linked() ? [button('Sync now', 'Sync now', () => void api.syncNow().then(() => snack('Syncing…')), 'primary')] : []),
-        ...(app.localFile() ? [chooseAgainButton(undefined, () => void settingsScreen(settingsBack))] : []),
-        ...(app.database ? (app.database.cloud ? stopSyncing(app.database) : syncWithStore()) : []),
-        el('p', { className: 'muted' }, 'To use another database, lock this one and choose “Use another database…”: its file stays where it is.'),
+        ...servicesTab(redraw, choice('Check for changes', 'While the app is in front and unlocked', 'syncEveryMinutes', s.syncEveryMinutes, minutes('Off'))),
+        el('p', { className: 'muted' }, 'To use another database, lock this one and choose “Use another database…”: its files stay where they are.'),
       ]
     case 'about':
       return [
