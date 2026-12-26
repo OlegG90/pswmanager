@@ -120,6 +120,11 @@ impl Met {
         (ours != theirs).then_some(ours < theirs)
     }
 
+    /// The file's revision when it was read.
+    pub(crate) fn revision(&self) -> &str {
+        &self.revision
+    }
+
     /// Whether the file can be merged or taken: one that did not open can only
     /// be replaced.
     pub fn is_open(&self) -> bool {
@@ -155,11 +160,6 @@ fn joining_with(store: &Store, session: &Session, database: &Path) -> Result<Kno
     Ok(known)
 }
 
-/// The database's file in `service`, when it has one there already.
-fn joined_at(known: &Known, service: &Service) -> Option<Location> {
-    known.remotes().iter().map(|r| &r.location).find(|l| l.service().as_ref() == Some(service)).cloned()
-}
-
 /// The files in `service` that go by `name`: exactly, or else in another
 /// letter case, as some services find them.
 fn named(files: Vec<CloudFile>, name: &str) -> Vec<CloudFile> {
@@ -180,7 +180,7 @@ fn only_one(files: Vec<CloudFile>, name: &str) -> Result<Option<CloudFile>, Vec<
 pub fn join(store: &Store, session: &Session, service: &Service) -> Result<Meeting, SyncError> {
     let known = joining(store, session)?;
     sync::service_on(store, service)?;
-    if let Some(location) = joined_at(&known, service) {
+    if let Some(location) = known.file_in(service).cloned() {
         return meet(store, session, &known, location, false);
     }
     let name = known.sync_name();
@@ -251,7 +251,7 @@ pub fn choose(store: &Store, session: &Session, service: &Service, file: CloudFi
         }
         // Merged now, not at the next sync: the answer about the chosen file
         // may replace this database, and what that file had with it.
-        let joined = store.read(|s| s.current().and_then(|d| joined_at(d, service))).ok_or_else(|| failed("The database is not synced"))?;
+        let joined = store.read(|s| s.current().and_then(|d| d.file_in(service).cloned())).ok_or_else(|| failed("The database is not synced"))?;
         sync::sync_one(&joined, store, session, &known.file)?;
     }
     let known = joining_with(store, session, &known.file)?;
@@ -385,7 +385,7 @@ fn finish(store: &Store, session: &Session, met: Met, kept: Option<PathBuf>) -> 
         return Joined { kept, leftover: None };
     }
     if let Some(service) = met.location.service() {
-        let there = store.read(|s| s.current().is_some_and(|d| joined_at(d, &service).is_some()));
+        let there = store.read(|s| s.current().is_some_and(|d| d.file_in(&service).is_some()));
         if !there {
             let _ = join(store, session, &service);
         }
@@ -401,10 +401,13 @@ pub fn delete(store: &Store, leftover: &Leftover) -> Result<(), SyncError> {
     let changed = || failed(format!("{name} changed meanwhile: it was not deleted"));
     if let Some(service) = leftover.location.service() {
         let known = store.read(|s| s.databases.iter().find(|d| d.file == leftover.database).cloned());
-        let sent = known.is_some_and(|d| joined_at(&d, &service).is_some_and(|there| !sync::behind(&d).contains(&there)));
+        let sent = known.is_some_and(|d| d.file_in(&service).is_some_and(|there| !sync::behind(&d).contains(there)));
         if !sent {
             return Err(failed(format!("{name} is kept until the database is synced there")));
         }
+        // SYNCKIT-CANDIDATE: a conditional delete that checks every file it
+        // removes. Google Drive's checks one of the files of a name and removes
+        // them all (synckit#88), so of two that share it none is deleted.
         if service.list()?.iter().filter(|f| f.name == name).count() != 1 {
             return Err(changed());
         }

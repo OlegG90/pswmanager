@@ -571,7 +571,7 @@ background.
 
 ### Syncing with every connected service (planned)
 
-**Not in the app yet.** The database will sync with every connected service instead of one store; the rules are in
+**Not in the app yet** (Windows has it). The database will sync with every connected service instead of one store; the rules are in
 *Syncing with every connected service* in `spec.md`, and the screens in
 [design/sync-every-service.html](design/sync-every-service.html). They win over the rest of this document where the two
 differ (*Stop syncing*, *Sync with Dropbox…* and the others, syncing by hand). What differs on the phone:

@@ -9,8 +9,8 @@ import type { Module } from './api'
  *   a feature.
  * - A folder or a platform document is not a module that can be turned off
  *   (`optional` false): it is how the app reaches a file at all.
- * - A store a database here syncs with stays on (`inUse`): its switch is
- *   disabled, saying why, until that database stops syncing there; the core
+ * - A store the app syncs with stays on (`inUse`): its switch is
+ *   disabled, saying why, until that ends; the core
  *   refuses the setting too.
  * - The autofill categories only where the autofill router runs (the
  *   phone): on Windows a switch would change nothing while Auto-Type and the
@@ -47,12 +47,12 @@ export function moduleGroups(modules: Module[], phone: boolean): ModuleGroup[] {
     .filter((g) => g.modules.length)
 }
 
-/** Whether a module's switch can be used: not for a store a database syncs with, while it is on. */
+/** Whether a module's switch can be used: not for a store the app syncs with, while it is on. */
 export const switchable = (m: Module) => !(m.inUse && m.enabled)
 
 /** What a module's row says: its hint, and why a store in use cannot be turned off. */
 export const moduleHint = (m: Module) =>
-  switchable(m) ? m.hint : `${m.hint} A database here syncs with it: stop syncing there to turn it off.`
+  switchable(m) ? m.hint : `${m.hint} PswManager syncs with it: end that in Settings › Sync to turn it off.`
 
 /** The `disabledModules` setting once `m` is turned `on` or off, from the keys turned off now. */
 export function turned(disabled: string[], m: Module, on: boolean): string[] {

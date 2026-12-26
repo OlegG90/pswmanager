@@ -7,7 +7,8 @@ use crate::entries::fetch_icons;
 use pswm_core::{dbfile, edit, encryption, gauth, opened, remote, store, vault};
 use pswm_core::dbfile::OpenError;
 use pswm_core::error::CommandError;
-use pswm_core::session::{KeyNeeded, Session};
+use pswm_core::services::{Asking, Services};
+use pswm_core::session::Session;
 use pswm_core::settings::Settings;
 use pswm_core::store::Store;
 use pswm_core::vault::{Listing, Vault};
@@ -22,9 +23,9 @@ use zeroize::Zeroizing;
 pub(crate) struct Status {
     /// The file of the database the unlock screen opens.
     database: Option<String>,
-    /// Where it is synced to, if anywhere.
+    /// The services it syncs with ("Dropbox, Folder Passwords"), if any.
     synced_with: Option<String>,
-    /// The kind of store it is synced with: `folder`, `dropbox`, `google` or `onedrive`.
+    /// The kind of the first one: `folder`, `dropbox`, `google`, `onedrive` or `webdav`.
     sync_kind: Option<&'static str>,
     key_file: Option<String>,
     /// Every database in the list, the current one among them.
@@ -51,7 +52,7 @@ pub fn status(store: State<Store>, session: State<Session>, notice: State<Notice
     let shown = |p: &Path| p.display().to_string();
     let (database, synced_with, sync_kind, key_file, databases) = store.read(|s| {
         let current = s.current();
-        let location = s.remote().map(|r| &r.location);
+        let services: Vec<_> = current.iter().flat_map(|d| d.syncing()).filter_map(|r| r.location.service()).map(|s| s.title()).collect();
         let databases = s
             .databases
             .iter()
@@ -65,8 +66,8 @@ pub fn status(store: State<Store>, session: State<Session>, notice: State<Notice
             .collect();
         (
             current.map(|d| shown(&d.file)),
-            location.map(|l| l.describe()),
-            location.map(|l| l.kind()),
+            Some(services.join(", ")).filter(|s| !s.is_empty()),
+            s.remote().map(|r| r.location.kind()),
             current.and_then(|d| d.key_file.as_deref()).map(shown),
             databases,
         )
@@ -129,11 +130,12 @@ pub fn remove_database(app: AppHandle, file: String) -> Result<Status, String> {
     can_switch(&app)?;
     let store = app.state::<Store>();
     if store.read(|s| s.databases.iter().any(|d| d.file == Path::new(&file) && sync::is_pending(d))) {
-        return Err("Changes made here are not in its remote file yet: unlock it, and they are synced first".into());
+        return Err("Changes made here are not in every service yet: unlock it, and they are synced first".into());
     }
-    let cloud = cloud_of(&store, Path::new(&file));
+    let clouds = clouds_of(&store, Path::new(&file));
     let status = choose(app.clone(), |s| s.remove(Path::new(&file)))?;
-    forget_if_unused(&app, cloud);
+    sign_out_unused(&app, clouds);
+    sync::reset(&app);
     hello::forget(Path::new(&file));
     Ok(status)
 }
@@ -288,11 +290,10 @@ pub fn change_master_key(app: AppHandle, current: String, password: String, key_
     Ok(status)
 }
 
-/// The key of a copy that opened with no key known — the remote file, or the
-/// file on this PC another program replaced — after another device changed
-/// it. The copy is read again with it (synced, or read from disk): the key
-/// follows the newer change, so the database may take it from now on, and
-/// then the list takes its key file. Refused when it does not open the copy.
+/// The key of the file on this PC, which another program replaced by one that
+/// opens with no key known. It is read again with it: the key follows the
+/// newer change, so the database may take it from now on, and then the list
+/// takes its key file. Refused when it does not open the file.
 #[tauri::command(async)]
 pub fn enter_other_key(app: AppHandle, password: String, key_file: Option<String>) -> Result<Status, String> {
     let password = Zeroizing::new(password);
@@ -301,10 +302,9 @@ pub fn enter_other_key(app: AppHandle, password: String, key_file: Option<String
     let session = app.state::<Session>();
     let had_key = session.read(|v| v.uses_key(&given))??;
     session.with_mut(|v| v.remember_key(given.clone()))?;
-    // A remote file the sync refused is read again, with this key too.
-    pswm_core::sync::check_again(&app.state::<Store>());
-    // The file on this PC first (another program may have replaced it), then
-    // the remote file. Reading derives keys: done without holding the database.
+    // A service's file refused before is read again, with this key too.
+    app.state::<Services>().look_again(&app.state());
+    // Reading derives keys: done without holding the database.
     let read_again = || -> Result<(), OpenError> {
         let Some(since) = session.read(Vault::snapshot)? else { return Ok(()) };
         if let Some(read) = since.read_changed()? {
@@ -312,12 +312,11 @@ pub fn enter_other_key(app: AppHandle, password: String, key_file: Option<String
                 show_changes(&app, changed);
             }
         }
-        sync::sync_first(&app)
+        Ok(())
     };
     let read = read_again();
     let key_taken = session.read(|v| v.uses_key(&given))??;
-    // Once the database took the key, a service that is out of reach or on yet
-    // another key is the sync's to report.
+    // Once the database took the key, what is left is for the next save to report.
     if let Some(e) = read.err().filter(|_| had_key || !key_taken) {
         // A key that opened nothing is not kept.
         session.with_mut(|v| v.forget_key(&given))?;
@@ -326,12 +325,19 @@ pub fn enter_other_key(app: AppHandle, password: String, key_file: Option<String
             other => other.to_string(),
         });
     }
-    need_key(&app, |k| k.local = false); // the remote file's is the sync's
-    if let Some(file) = current_file(&app.state()).filter(|_| key_taken) {
+    need_key(&app, false);
+    sync::request(&app);
+    if key_taken { key_taken_over(app, key_file) } else { choose(app, |_| {}) }
+}
+
+/// The database took another device's key: its key file is `key_file` from now
+/// on, and the password Windows Hello kept goes.
+pub(crate) fn key_taken_over(app: AppHandle, key_file: Option<PathBuf>) -> Result<Status, String> {
+    if let Some(file) = current_file(&app.state()) {
         hello::forget(&file);
     }
     choose(app, |s| {
-        if let Some(d) = s.current_mut().filter(|_| key_taken) {
+        if let Some(d) = s.current_mut() {
             d.key_file = key_file;
         }
     })
@@ -351,7 +357,7 @@ pub fn create_database(app: AppHandle, file: String, password: String, key_file:
 }
 
 #[tauri::command]
-pub fn key_needed(session: State<Session>) -> KeyNeeded {
+pub fn key_needed(session: State<Session>) -> bool {
     session.key_needed()
 }
 
@@ -447,7 +453,6 @@ pub(crate) fn open(app: &AppHandle, password: Option<&str>) -> Result<(Listing, 
     let (store, session) = (app.state::<Store>(), app.state::<Session>());
     sync::ensure_working_copy(&store)?;
     let current = store.read(|s| s.current().cloned()).ok_or("Choose a database first")?;
-    let synced = current.remote().is_some();
     let (database, key_file) = (current.file, current.key_file);
     // Another device may have moved a synced database to a new key meanwhile (#203).
     let vault = Vault::open_current(&store, &database, vault::key(password, key_file.as_deref())?)?;
@@ -457,15 +462,14 @@ pub(crate) fn open(app: &AppHandle, password: Option<&str>) -> Result<(Listing, 
     // Touched first, so the inactivity check never sees a fresh vault as idle.
     app.state::<Activity>().touch();
     session.set(Some(vault));
+    // What was refused may open with this unlock's key.
+    app.state::<Services>().look_again(&store);
     browser_host::tell(true);
     // The main window and Auto-Type's chooser each unlock; the other follows.
     let _ = app.emit("unlocked", ());
-    if synced {
-        // Only this app writes the working copy; the remote file is what changes.
-        sync::request(app);
-    } else {
-        watch_database(app, &database);
-    }
+    sync::request(app);
+    // Also when it syncs: another program may write this file too.
+    watch_database(app, &database);
     Ok((listing, database))
 }
 
@@ -501,7 +505,7 @@ pub(crate) fn check_disk(app: &AppHandle) {
             if session.is_unlocked() {
                 // A file on a key this device does not know: kept, so the window offers to enter it.
                 if let OpenError::OtherKey(_) = error {
-                    need_key(&app, |k| k.local = true);
+                    need_key(&app, true);
                 }
                 let _ = app.emit("database-error", error.to_string());
             }
@@ -561,6 +565,7 @@ pub(crate) fn lock_now(app: &AppHandle) {
     let session = app.state::<Session>();
     if session.is_unlocked() {
         session.set(None);
+        app.state::<Asking>().forget();
         browser_host::tell(false);
         *app.state::<FileWatch>().0.lock().unwrap() = None;
         window::set_title(app, None);
@@ -595,22 +600,16 @@ pub fn set_database_setting(app: AppHandle, session: State<Session>, setting: ed
     Ok(settings)
 }
 
-/// True when some database in the list is synced with `cloud`.
-pub(crate) fn cloud_in_use(store: &Store, cloud: remote::Cloud) -> bool {
-    store.read(|s| s.databases.iter().flat_map(|d| d.remotes()).any(|r| r.location.cloud() == Some(cloud)))
-}
-
-/// After a database left the list or stopped syncing: the cloud it used is
-/// signed out if no other database uses it, and the sync status starts afresh.
-pub(crate) fn forget_if_unused(app: &AppHandle, cloud: Option<remote::Cloud>) {
-    if let Some(cloud) = cloud.filter(|c| !cloud_in_use(&app.state(), *c)) {
-        cloud.sign_out();
+/// Signs out of those of `clouds` the app is not connected to any more.
+pub(crate) fn sign_out_unused(app: &AppHandle, clouds: Vec<remote::Cloud>) {
+    for cloud in clouds {
+        if !app.state::<Store>().read(|s| s.services.contains(&remote::Service::Cloud { cloud })) {
+            cloud.sign_out();
+        }
     }
-    sync::reset(app);
 }
 
-/// The cloud a database in the list has its file in, if any, also while its
-/// sync is off.
-pub(crate) fn cloud_of(store: &Store, file: &Path) -> Option<remote::Cloud> {
-    store.read(|s| s.databases.iter().find(|d| d.file == file).and_then(|d| d.remotes().iter().find_map(|r| r.location.cloud())))
+/// The clouds a database in the list has files in, also while its sync is off.
+fn clouds_of(store: &Store, file: &Path) -> Vec<remote::Cloud> {
+    store.read(|s| s.databases.iter().filter(|d| d.file == file).flat_map(|d| d.remotes()).filter_map(|r| r.location.cloud()).collect())
 }

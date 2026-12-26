@@ -208,7 +208,7 @@ fn store_optional(id: &str) -> bool {
 
 /// The stores the databases here sync with, by id.
 fn stores_in_use(store: &Store) -> HashSet<&'static str> {
-    store.read(|s| s.databases.iter().flat_map(|d| d.remotes()).map(|r| r.location.kind()).collect())
+    store.read(|s| s.databases.iter().flat_map(|d| d.remotes()).map(|r| r.location.kind()).chain(s.services.iter().map(|s| s.id())).collect())
 }
 
 /// Refuses a new `disabledModules` value (`turned_off`) that turns off a
@@ -224,7 +224,7 @@ pub(crate) fn check_turning_off(store: &Store, turned_off: &Value) -> Result<(),
             return Err(format!("{title} cannot be turned off"));
         }
         if in_use.contains(id) {
-            return Err(format!("A database here syncs with {title}: stop syncing it there first"));
+            return Err(format!("PswManager syncs with {title}: end that in Settings › Sync first"));
         }
     }
     Ok(())
@@ -370,7 +370,7 @@ mod tests {
         ))).unwrap();
         assert!(stores(&store).contains(&("dropbox".into(), true, true)));
         let refused = Settings::of(&store).set("disabledModules", serde_json::json!(["stores:dropbox"])).unwrap_err();
-        assert_eq!(refused, "A database here syncs with Dropbox: stop syncing it there first");
+        assert_eq!(refused, "PswManager syncs with Dropbox: end that in Settings › Sync first");
         assert!(Settings::of(&store).set("disabledModules", serde_json::json!(["stores:google"])).is_ok());
         // A folder turned off by an older setting is on all the same.
         store.update(|s| { s.settings.insert("disabledModules".into(), serde_json::json!(["stores:folder"])); }).unwrap();

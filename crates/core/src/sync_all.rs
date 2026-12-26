@@ -18,6 +18,8 @@ const ROUNDS: usize = 3;
 pub struct ServiceSync {
     pub location: Location,
     pub result: Result<Outcome, SyncError>,
+    /// False for a service the database has not joined yet: nothing of it is there.
+    pub joined: bool,
 }
 
 /// What a sync did in every service of the database.
@@ -30,7 +32,7 @@ pub struct Pass {
 impl Pass {
     /// A pass over these services, none done yet.
     pub fn over(locations: impl IntoIterator<Item = Location>) -> Pass {
-        let services = locations.into_iter().map(|location| ServiceSync { location, result: Ok(Outcome::UpToDate) }).collect();
+        let services = locations.into_iter().map(|location| ServiceSync { location, result: Ok(Outcome::UpToDate), joined: true }).collect();
         Pass { services, taken: None }
     }
 
@@ -48,6 +50,22 @@ impl Pass {
         if !(only_sent && matches!(before, Ok(Outcome::Downloaded(_) | Outcome::Merged(_)))) {
             *before = result;
         }
+    }
+
+    /// Adds what a further sync of the database did.
+    pub(crate) fn then(&mut self, next: Pass) {
+        for one in next.services {
+            let at = self.services.iter().position(|s| s.location == one.location).unwrap_or_else(|| {
+                self.services.push(ServiceSync { location: one.location, result: Ok(Outcome::UpToDate), joined: true });
+                self.services.len() - 1
+            });
+            self.keep(at, one.result);
+        }
+    }
+
+    /// Adds a service the database has not joined, and what keeps it from it.
+    pub(crate) fn add_unjoined(&mut self, location: Location, result: Result<Outcome, SyncError>) {
+        self.services.push(ServiceSync { location, result, joined: false });
     }
 
     pub fn services(&self) -> &[ServiceSync] {
@@ -73,33 +91,29 @@ impl Pass {
         self.services.iter().any(|s| matches!(s.result, Err(SyncError::SignIn(_))))
     }
 
-    /// Whether the file in some service is on a key not known here.
+    /// The services the database has joined.
+    fn joined(&self) -> impl Iterator<Item = &ServiceSync> {
+        self.services.iter().filter(|s| s.joined)
+    }
+
+    /// Whether the database's file in some service is on a key not known here.
     pub fn other_key(&self) -> bool {
-        self.services.iter().any(|s| s.result == Err(SyncError::OtherKey))
+        self.joined().any(|s| s.result == Err(SyncError::OtherKey))
     }
 
     /// The service the status speaks of: one that needs the person, then one
     /// that failed, then one that brought something.
     pub fn shown(&self) -> Option<&ServiceSync> {
-        self.services.iter().min_by_key(|s| match &s.result {
-            Err(SyncError::OtherKey) => 0,
-            Err(SyncError::OtherDatabase) => 1,
-            Err(SyncError::SignIn(_)) => 2,
-            Err(SyncError::Failed(_)) => 3,
-            Err(SyncError::Offline(_)) => 4,
-            Ok(Outcome::Paused) => 5,
-            Ok(Outcome::WaitingForUnlock) => 6,
-            Ok(Outcome::Merged(_)) => 7,
-            Ok(Outcome::UpToDate | Outcome::Uploaded | Outcome::Downloaded(_)) => 8,
-        })
+        most_urgent(self.services.iter())
     }
 
     /// Why a change that needs the services in step first (a new key) cannot
     /// go on: a file on a key not known here, or no service synced. One out of
-    /// reach among others does not stop it: it is synced when it is back.
+    /// reach among others does not stop it: it is synced when it is back. Nor
+    /// does one the database has not joined, whose file is not its own.
     pub fn refused(&self) -> Option<&SyncError> {
-        let stops = self.other_key() || self.services.iter().all(|s| s.result.is_err());
-        self.shown().filter(|_| stops).and_then(|s| s.result.as_ref().err())
+        let stops = self.other_key() || self.joined().all(|s| s.result.is_err());
+        most_urgent(self.joined()).filter(|_| stops).and_then(|s| s.result.as_ref().err())
     }
 
     /// What it did, for the status line, and whether it is a problem.
@@ -113,7 +127,22 @@ impl Pass {
     }
 }
 
-fn in_step(result: &Result<Outcome, SyncError>) -> bool {
+/// The one of `services` that needs the person most, by [Pass::shown]'s order.
+fn most_urgent<'a>(services: impl Iterator<Item = &'a ServiceSync>) -> Option<&'a ServiceSync> {
+    services.min_by_key(|s| match &s.result {
+        Err(SyncError::OtherKey) => 0,
+        Err(SyncError::OtherDatabase) => 1,
+        Err(SyncError::SignIn(_)) => 2,
+        Err(SyncError::Failed(_)) => 3,
+        Err(SyncError::Offline(_)) => 4,
+        Ok(Outcome::Paused) => 5,
+        Ok(Outcome::WaitingForUnlock) => 6,
+        Ok(Outcome::Merged(_)) => 7,
+        Ok(Outcome::UpToDate | Outcome::Uploaded | Outcome::Downloaded(_)) => 8,
+    })
+}
+
+pub(crate) fn in_step(result: &Result<Outcome, SyncError>) -> bool {
     matches!(result, Ok(Outcome::UpToDate | Outcome::Uploaded | Outcome::Downloaded(_) | Outcome::Merged(_)))
 }
 

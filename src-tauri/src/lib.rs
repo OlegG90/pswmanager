@@ -1,6 +1,6 @@
 // The database, merge, sync and stores live in the shared core.
 use pswm_core::{qr, gauth, icons, opened, settings, store, updates};
-use pswm_core::session::{KeyNeeded, Session};
+use pswm_core::session::Session;
 
 mod app_settings;
 mod auto_type_flow;
@@ -46,13 +46,13 @@ use zeroize::Zeroizing;
 /// How often the inactivity check runs.
 const CHECK_EVERY: Duration = Duration::from_secs(10);
 
-/// Changes which copies need a key, while the database is unlocked, and tells
-/// the window (`key-needed`) when that changed or a copy needs one (so the
-/// window may ask again what it could not ask before).
-fn need_key(app: &AppHandle, change: impl FnOnce(&mut KeyNeeded)) {
-    let Some((before, now)) = app.state::<Session>().change_key_needed(change) else { return };
-    if now != before || now != KeyNeeded::default() {
-        let _ = app.emit("key-needed", now);
+/// Notes whether the file on this PC needs a key, while the database is
+/// unlocked, and tells the window (`key-needed`) when that changed or it needs
+/// one (so the window may ask again what it could not ask before).
+fn need_key(app: &AppHandle, needed: bool) {
+    let Some(before) = app.state::<Session>().set_key_needed(needed) else { return };
+    if needed || before {
+        let _ = app.emit("key-needed", needed);
     }
 }
 
@@ -223,13 +223,25 @@ pub fn run() {
         .manage(AutoTypeNotice::default())
         .manage(questions::Questions::default())
         .manage(sync_driver::Driver::default())
+        .manage(pswm_core::services::Services::default())
+        .manage(pswm_core::services::Asking::default())
         .invoke_handler(tauri::generate_handler![
             databases::status,
             databases::pick_database,
             syncing::sync_with_folder,
-            syncing::link_database,
-            syncing::upload_to_folder,
-            syncing::pick_remote_file,
+            syncing::pick_folder,
+            syncing::connect_service,
+            syncing::disconnect_preview,
+            syncing::disconnect_service,
+            syncing::set_database_sync,
+            syncing::every_service_plan,
+            syncing::start_every_service,
+            syncing::ask_about_service,
+            syncing::service_files,
+            syncing::choose_service_file,
+            syncing::give_service_key,
+            syncing::answer_service,
+            syncing::delete_leftover,
             databases::pick_new_file,
             databases::pick_key_file_path,
             databases::create_database,
@@ -240,8 +252,6 @@ pub fn run() {
             syncing::cancel_cloud,
             syncing::connect_webdav,
             syncing::webdav_connection,
-            syncing::disconnect_webdav,
-            syncing::stop_sync,
             syncing::sync_now,
             syncing::sync_status,
             databases::key_needed,

@@ -30,22 +30,20 @@ pub struct Status {
 
 /// What the driver needs of the app.
 pub trait Host {
-    /// Whether the current database syncs with a remote file.
+    /// Whether the current database syncs: with a service, or is to join one.
     fn synced(&self) -> bool;
     /// Whether a database is unlocked: a locked app cannot merge.
     fn unlocked(&self) -> bool;
     /// How often the remote file is checked while unlocked, if at all.
     fn check_every(&self) -> Option<Duration>;
     fn now(&self) -> Instant;
-    /// One sync of the current database with its services; the window is told
+    /// One sync of the current database with every service; the window is told
     /// what it changed.
     fn sync(&self) -> Pass;
     /// What the status says of a sync, and whether it is a problem.
     fn describe(&self, pass: &Pass) -> (String, bool);
     /// Shows `status` in the window and the tray.
     fn show(&self, status: &Status);
-    /// Whether the remote file is on a key this device does not know.
-    fn remote_key_needed(&self, needed: bool);
     /// Runs [Driver::run] in the background.
     fn run_in_background(&self);
 }
@@ -111,10 +109,6 @@ impl Driver {
         });
         let busy = go_on && again;
         self.set_status(host, |s| *s = Status { busy, text, problem, ..Status::default() }); // `remote` is filled in when it is shown
-        // After the last pass of a run: the remote file on a key this device does not know.
-        if !busy {
-            host.remote_key_needed(pass.other_key());
-        }
         (pass, again)
     }
 
@@ -127,19 +121,43 @@ impl Driver {
         if !host.synced() {
             return Ok(());
         }
-        if !self.flags(|f| !std::mem::replace(&mut f.running, true)) {
-            return Err("A sync is running; try again in a moment".into());
-        }
-        let (pass, again) = self.pass(host, false);
-        if again {
-            self.request(host);
-        }
+        let Some(pass) = self.run_here(host) else { return Err("A sync is running; try again in a moment".into()) };
         match pass.refused() {
             None => Ok(()),
             Some(SyncError::OtherKey) => Err(OpenError::other_key()),
             Some(SyncError::OtherDatabase) => Err(OTHER_DATABASE.into()),
             Some(SyncError::Offline(message) | SyncError::SignIn(message) | SyncError::Failed(message)) => Err(message.clone().into()),
         }
+    }
+
+    /// One sync, in the calling thread; `None` when one runs already.
+    pub fn run_here(&self, host: &impl Host) -> Option<Pass> {
+        if !self.begin() {
+            return None;
+        }
+        let (pass, again) = self.pass(host, false);
+        if again {
+            self.request(host);
+        }
+        Some(pass)
+    }
+
+    /// Runs `change` to the database or to where it syncs while no sync runs;
+    /// `None` when one does. A sync asked for meanwhile starts after it.
+    pub fn alone<T>(&self, host: &impl Host, change: impl FnOnce() -> T) -> Option<T> {
+        if !self.begin() {
+            return None;
+        }
+        let changed = change();
+        if self.flags(|f| (std::mem::take(&mut f.running), std::mem::take(&mut f.again)).1) {
+            self.request(host);
+        }
+        Some(changed)
+    }
+
+    /// Marks a sync running; false when one was.
+    fn begin(&self) -> bool {
+        self.flags(|f| !std::mem::replace(&mut f.running, true))
     }
 
     fn set_status(&self, host: &impl Host, change: impl FnOnce(&mut Status)) {
@@ -159,7 +177,6 @@ impl Driver {
     /// Forgets the last status (after choosing another database, or stopping sync).
     pub fn reset(&self, host: &impl Host) {
         self.set_status(host, |s| *s = Status::default());
-        host.remote_key_needed(false);
     }
 
     /// An entry was created, changed or deleted: it goes up shortly.
@@ -214,7 +231,6 @@ mod tests {
         asks_while_syncing: Cell<usize>,
         syncs: Cell<usize>,
         shown: RefCell<Vec<Status>>,
-        key_needed: RefCell<Vec<bool>>,
         /// The runs started in the background and not run yet.
         started: Cell<usize>,
     }
@@ -231,7 +247,6 @@ mod tests {
                 asks_while_syncing: Cell::new(0),
                 syncs: Cell::new(0),
                 shown: RefCell::default(),
-                key_needed: RefCell::default(),
                 started: Cell::new(0),
             }
         }
@@ -297,10 +312,6 @@ mod tests {
             self.shown.borrow_mut().push(status.clone());
         }
 
-        fn remote_key_needed(&self, needed: bool) {
-            self.key_needed.borrow_mut().push(needed);
-        }
-
         fn run_in_background(&self) {
             self.started.set(self.started.get() + 1);
         }
@@ -344,8 +355,6 @@ mod tests {
         assert!(!host.driver.is_running());
         // Busy from the first sync to the end of the second.
         assert_eq!(host.busy_shown(), [true, true, true, false]);
-        // The key is the last sync's to say.
-        assert_eq!(*host.key_needed.borrow(), [false]);
     }
 
     #[test]
@@ -373,7 +382,6 @@ mod tests {
         assert!(host.driver.status(&host).problem);
 
         assert!(matches!(host.driver.sync_first(&host), Err(OpenError::OtherKey(_))));
-        assert_eq!(*host.key_needed.borrow(), [false, false, true]);
         assert!(!host.driver.is_running());
     }
 
@@ -385,6 +393,21 @@ mod tests {
         assert_eq!(host.syncs.get(), 1, "not within the sync that had to come first");
         host.run();
         assert_eq!(host.syncs.get(), 2);
+        assert!(!host.driver.is_running());
+    }
+
+    #[test]
+    fn a_change_runs_alone_and_the_sync_asked_for_meanwhile_after_it() {
+        let host = Scripted::new();
+        let changed = host.driver.alone(&host, || {
+            host.driver.request(&host);
+            assert_eq!(host.started.get(), 0, "it waits for the change");
+            7
+        });
+        assert_eq!(changed, Some(7));
+        assert_eq!(host.driver.alone(&host, || 8), None, "the sync runs now");
+        host.run();
+        assert_eq!((host.syncs.get(), host.driver.alone(&host, || 9)), (1, Some(9)));
         assert!(!host.driver.is_running());
     }
 
@@ -467,11 +490,9 @@ mod tests {
         let status = host.driver.status(&host);
         assert_eq!(status, Status { remote: true, busy: false, text: "Err(OtherKey)".into(), problem: true });
         assert_eq!(host.shown.borrow().last(), Some(&status));
-        assert_eq!(*host.key_needed.borrow(), [true]);
 
         host.driver.reset(&host);
         assert_eq!(host.driver.status(&host), Status { remote: true, ..Status::default() });
-        assert_eq!(*host.key_needed.borrow(), [true, false]);
         // Sync stopped meanwhile: the status follows without a sync.
         host.synced.set(false);
         assert_eq!(host.driver.status(&host), Status::default());

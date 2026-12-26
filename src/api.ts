@@ -3,7 +3,7 @@ import { invoke } from './invoke'
 export interface Status {
   /** The file of the database the unlock screen opens. */
   database: string | null
-  /** Where it is synced to, if anywhere. */
+  /** The services it syncs with ("Dropbox, Folder Passwords"), if any. */
   syncedWith: string | null
   syncKind: SyncKind | null
   keyFile: string | null
@@ -58,11 +58,59 @@ export interface Encryption {
 /** The settings of the database file set one at a time, as text. */
 export type DatabaseSetting = 'name' | 'description' | 'defaultUsername'
 
-/** A remote file a database can link to. */
-export type SyncTarget = { kind: 'folder'; path: string } | { kind: 'cloud'; cloud: Cloud; file: CloudFile }
+/** A place every database is kept in: a folder, or a store one signs in to. */
+export type Service = { kind: 'folder'; path: string } | { kind: 'cloud'; cloud: Cloud }
 
-/** What to do when a database is linked to a remote file that differs. */
-export type LinkChoice = 'merge' | 'useRemote' | 'keepLocal'
+/** A connected service, and how the current database stands in it. */
+export interface ServiceStatus {
+  service: Service
+  /** "Dropbox", "Folder Passwords". */
+  title: string
+  /** With the folder's path or the server's address. */
+  name: string
+  text: string
+  standing: 'good' | 'waiting' | 'bad'
+  /** What the person has to do for it to go on. */
+  needs: 'signIn' | 'key' | 'decision' | null
+}
+
+/** One of the two files a question is about. */
+export interface ServiceFile {
+  name: string
+  size: number
+  /** Null for a file that is not open. */
+  entries: number | null
+  /** RFC 3339; null when it is not known. */
+  changed: string | null
+}
+
+/** A file met in a service, for the person to say what to do with it. */
+export interface Question {
+  /** The service, as its title. */
+  service: string
+  ours: ServiceFile
+  theirs: ServiceFile
+  /** Null when it cannot be told. */
+  oursIsOlder: boolean | null
+}
+
+/** What to do with two databases: one of both, or one in place of the other. */
+export type ServiceAnswer = 'merge' | 'keepOurs' | 'useTheirs'
+
+/** Where joining a database with a service got to. */
+export type Step =
+  /** `kept`: the copy of a file that gave way; `leftover`: the file chosen by hand, to delete or leave. */
+  | { step: 'joined'; kept: string | null; leftover: string | null }
+  | { step: 'key'; question: Question }
+  | { step: 'database'; question: Question }
+  | { step: 'several'; message: string }
+
+/** Where a database goes once each is kept in every service. */
+export interface Going {
+  database: string
+  now: string[]
+  also: string[]
+}
 
 /** A store one signs in to: a cloud in the browser, a WebDAV server with its address and a password. */
 export type Cloud = 'dropbox' | 'google' | 'onedrive' | 'webdav'
@@ -79,21 +127,21 @@ export interface CloudFile {
   name: string
 }
 
-/** After signing in to a cloud store: what it offers. */
-export interface CloudFiles {
-  files: CloudFile[]
-  /** The local database's name, when it can be uploaded instead. */
-  upload: string | null
-}
-
-/** What the window shows about syncing with a remote store. */
+/** What the window shows about syncing. */
 export interface SyncStatus {
-  /** False for a local file: nothing to show. */
+  /** False for a database that syncs with no service: nothing to show. */
   remote: boolean
   busy: boolean
   text: string
   /** The last sync did not finish: offline or an error. */
   problem: boolean
+  /** The current database's name in every service; null without a database. */
+  syncName: string | null
+  /** *Sync this database* is off. */
+  syncOff: boolean
+  /** The person agreed that databases go to every service, or had nothing to agree to. */
+  agreed: boolean
+  services: ServiceStatus[]
 }
 
 /** The current database's backup; times are seconds since 1970. */
@@ -107,14 +155,6 @@ export interface BackupInfo {
   error: string | null
   /** The intervals offered, in days; 0 is never. */
   intervals: number[]
-}
-
-/** Which copies of the unlocked database open with a key this device does not know yet. */
-export interface KeyNeeded {
-  /** The file on this PC, replaced by another program. */
-  local: boolean
-  /** The remote file, at the last sync. */
-  remote: boolean
 }
 
 export interface Entry {
@@ -437,7 +477,7 @@ export interface Module {
   needsNetwork: boolean | null
   /** Whether it can be turned off: a folder and a platform document cannot. */
   optional: boolean
-  /** A store a database here syncs with: it stays on till that database stops syncing there. */
+  /** A store the app syncs with: it stays on until that ends. */
   inUse: boolean
 }
 
@@ -529,7 +569,7 @@ export const api = {
   encryptionUnlockTime: (encryption: Encryption) => invoke<number>('encryption_unlock_time', { encryption }),
   /** Saved and synced like an edit. */
   setEncryption: (encryption: Encryption) => invoke<DatabaseSettings>('set_encryption', { encryption }),
-  /** The key of a copy another device changed the key of; it is read with it. */
+  /** The key of the file on this PC, when another program replaced it by one on another key. */
   enterOtherKey: (password: string, keyFile: string | null) => invoke<Status>('enter_other_key', { password, keyFile }),
   /** Makes a new key file where the user chooses; its path, null when cancelled. */
   createKeyFile: () => invoke<string | null>('create_key_file'),
@@ -544,27 +584,43 @@ export const api = {
   /** Renames the current database's file (and its backups) in its folder. */
   renameDatabaseFile: (name: string) => invoke<Status>('rename_database_file', { name }),
   syncWithFolder: () => invoke<Status>('sync_with_folder'),
-  stopSync: () => invoke<Status>('stop_sync'),
-  /** Links the open database to an existing remote file; false (nothing changed) when they differ and no choice was given. */
-  linkDatabase: (target: SyncTarget, choice: LinkChoice | null) => invoke<boolean>('link_database', { target, choice }),
-  uploadToFolder: () => invoke<Status>('upload_to_folder'),
-  /** A database file in a folder to link to; null when cancelled. */
-  pickRemoteFile: () => invoke<string | null>('pick_remote_file'),
-  signInToCloud: (cloud: Cloud) => invoke<CloudFiles>('sign_in_to_cloud', { cloud }),
+  /** A folder to connect; null when cancelled. */
+  pickFolder: () => invoke<string | null>('pick_folder'),
+  /** Connects a service, signed in to already: every database is kept there from now on. */
+  connectService: (service: Service) => invoke<void>('connect_service', { service }),
+  /** The names of the databases with changes the service lacks. */
+  disconnectPreview: (service: Service) => invoke<string[]>('disconnect_preview', { service }),
+  /** Forgets a service for every database and signs out of it; the files there stay. */
+  disconnectService: (service: Service) => invoke<void>('disconnect_service', { service }),
+  /** Whether the current database syncs at all. */
+  setDatabaseSync: (on: boolean) => invoke<void>('set_database_sync', { on }),
+  /** What to agree to before databases go to every service; empty when there is nothing to ask. */
+  everyServicePlan: () => invoke<Going[]>('every_service_plan'),
+  startEveryService: () => invoke<void>('start_every_service'),
+  /** Looks at the open database's file in a service: joined, or what is to be asked. */
+  askAboutService: (service: Service) => invoke<Step>('ask_about_service', { service }),
+  /** The files of other names there the open database may be joined with. */
+  serviceFiles: (service: Service) => invoke<CloudFile[]>('service_files', { service }),
+  chooseServiceFile: (service: Service, file: CloudFile) => invoke<Step>('choose_service_file', { service, file }),
+  /** The key of the file asked about; the step is `key` again when it does not open it. */
+  giveServiceKey: (password: string, keyFile: string | null) => invoke<Step>('give_service_key', { password, keyFile }),
+  answerService: (answer: ServiceAnswer) => invoke<Step>('answer_service', { answer }),
+  /** Deletes the file chosen by hand from its service. */
+  deleteLeftover: () => invoke<void>('delete_leftover'),
+  signInToCloud: (cloud: Cloud) => invoke<CloudFile[]>('sign_in_to_cloud', { cloud }),
   /** Connects to the folder on a WebDAV server (kept once the server lists it), then lists it. */
   connectWebdav: (address: string, user: string, password: string) =>
-    invoke<CloudFiles>('connect_webdav', { address, user, password }),
+    invoke<CloudFile[]>('connect_webdav', { address, user, password }),
   webdavConnection: () => invoke<WebDavConnection | null>('webdav_connection'),
-  /** Forgets the WebDAV login; refused while a database syncs with it. */
-  disconnectWebdav: () => invoke<void>('disconnect_webdav'),
-  /** Opens `file` there into `local` on this PC; with no file, uploads the current local database and syncs it. */
-  syncWithCloud: (cloud: Cloud, file: CloudFile | null, local: string | null) =>
+  /** Opens `file` there into `local` on this PC, which then syncs with it. */
+  syncWithCloud: (cloud: Cloud, file: CloudFile, local: string) =>
     invoke<Status>('sync_with_cloud', { cloud, file, local }),
-  /** Gives up on a cloud store: stops waiting for the browser and signs out, unless already synced with it. */
+  /** Gives up on a cloud store: stops waiting for the browser and signs out, unless connected to it. */
   cancelCloud: (cloud: Cloud) => invoke<void>('cancel_cloud', { cloud }),
   syncNow: () => invoke<void>('sync_now'),
   syncStatus: () => invoke<SyncStatus>('sync_status'),
-  keyNeeded: () => invoke<KeyNeeded>('key_needed'),
+  /** Whether the file on this PC opens with a key this device does not know. */
+  keyNeeded: () => invoke<boolean>('key_needed'),
   backup: () => invoke<BackupInfo | null>('backup'),
   setBackupEvery: (days: number) => invoke<BackupInfo | null>('set_backup_every', { days }),
   pickBackupFolder: () => invoke<BackupInfo | null>('pick_backup_folder'),

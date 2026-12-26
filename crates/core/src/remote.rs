@@ -126,6 +126,29 @@ impl Service {
         }
     }
 
+    /// For lists and status lines: "Dropbox", "Folder Passwords".
+    pub fn title(&self) -> String {
+        match self {
+            Service::Folder { path } => format!("Folder {}", path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())),
+            Service::Cloud { .. } => self.plugin().title().into(),
+        }
+    }
+
+    /// [Service::title] with where it is: the folder's path, the server's address.
+    pub fn describe(&self) -> String {
+        match self {
+            Service::Folder { path } => format!("Folder {}", path.display()),
+            Service::Cloud { cloud: Cloud::WebDav } => crate::webdav::connection().map_or_else(|| self.title(), |c| format!("{} {}", self.title(), c.address)),
+            Service::Cloud { .. } => self.title(),
+        }
+    }
+
+    /// Where a database named `name` is there.
+    pub(crate) fn file(&self, name: &str) -> Location {
+        let id = if matches!(self, Service::Cloud { cloud: Cloud::Dropbox }) { dropbox_path(name) } else { name.into() };
+        self.location(CloudFile { id, name: name.into() })
+    }
+
     pub fn location(&self, file: CloudFile) -> Location {
         match self {
             Service::Folder { path } => Location::Folder { path: path.join(file.name) },
