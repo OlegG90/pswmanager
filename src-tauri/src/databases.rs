@@ -90,7 +90,7 @@ pub(crate) fn can_switch(app: &AppHandle) -> Result<(), String> {
         return Err("Lock the database first".into());
     }
     if sync::is_running(app) {
-        return Err("A sync is running; try again in a moment".into());
+        return Err(pswm_core::syncs::SYNC_RUNNING.into());
     }
     Ok(())
 }

@@ -2031,8 +2031,7 @@ dialog.modal.form {
   overflow-wrap: anywhere;
 }
 
-.file-card .hint,
-.answers .hint {
+.file-card .hint {
   font-size: 12px;
   color: var(--color-text-2);
 }

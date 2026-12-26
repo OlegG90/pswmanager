@@ -115,9 +115,6 @@ export function screenState() {
     get pageOpen() {
       return screen.kind === 'settings' || screen.kind === 'report'
     },
-    get keyNeeded() {
-      return keyNeeded
-    },
 
     /** The unlock screen of the current database. */
     showUnlock() {

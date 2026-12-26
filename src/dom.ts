@@ -10,6 +10,14 @@ export function button(label: string, title: string, onClick: () => void, classN
   return el('button', { type: 'button', title, className, onclick: onClick }, label)
 }
 
+/** One of a list of choices, a radio button in a card (`.source`), and that button. */
+export function radioCard(name: string, value: string, checked: boolean, title: string, hint: string) {
+  const radio = el('input', { type: 'radio', name, value, checked })
+  const card = el('label', { className: 'source' }, radio, el('span', { className: 'dot' }),
+    el('span', { className: 'text' }, el('span', { className: 'title' }, title), el('span', { className: 'hint' }, hint)))
+  return { card, radio }
+}
+
 /** The line under a form that says what went wrong, read out when it shows. */
 export function errorLine() {
   const line = el('p', { className: 'error', role: 'alert', hidden: true })

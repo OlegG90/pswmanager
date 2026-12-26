@@ -121,7 +121,7 @@ impl Driver {
         if !host.synced() {
             return Ok(());
         }
-        let Some(pass) = self.run_here(host) else { return Err("A sync is running; try again in a moment".into()) };
+        let Some(pass) = self.run_here(host) else { return Err(pswm_core::syncs::SYNC_RUNNING.into()) };
         match pass.refused() {
             None => Ok(()),
             Some(SyncError::OtherKey) => Err(OpenError::other_key()),

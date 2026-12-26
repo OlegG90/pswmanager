@@ -62,7 +62,7 @@ pub enum Needs {
 }
 
 /// A connected service, as the settings list it for the current database.
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceStatus {
     pub service: Service,
@@ -167,8 +167,9 @@ impl Services {
     /// The connected services and how the current database stands in each.
     pub fn list(&self, store: &Store) -> Vec<ServiceStatus> {
         let (services, known, started) = store.read(|s| (s.services.clone(), s.current().cloned(), s.every_service));
-        let waiting: Vec<_> = known.as_ref().map(behind).unwrap_or_default().iter().filter_map(Location::service).collect();
         let seen = self.seen.lock().unwrap();
+        // Reads the whole file: only when some row says it.
+        let waiting: Vec<_> = known.as_ref().filter(|d| !d.sync_off && !seen.is_empty()).map(behind).unwrap_or_default().iter().filter_map(Location::service).collect();
         let status = |service: Service| {
             // Nothing goes anywhere new before the person agreed, nor to the
             // folder the database's own file is in.

@@ -47,7 +47,7 @@ pub fn sign_in_to_cloud(app: AppHandle, cloud: Cloud) -> Result<Vec<CloudFile>, 
 fn may_sign_in(app: &AppHandle, cloud: Cloud) -> Result<(), String> {
     modules::check_cloud(&app.state::<Store>(), cloud)?;
     if sync::is_running(app) {
-        return Err("A sync is running; try again in a moment".into());
+        return Err(pswm_core::syncs::SYNC_RUNNING.into());
     }
     Ok(())
 }

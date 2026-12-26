@@ -1,8 +1,9 @@
 import { api, modulesOn, type Cloud, type Question, type Service, type ServiceAnswer, type ServiceFile, type Step } from './api'
-import { busyButton, button, el, enterPresses, errorLine } from './dom'
+import { busyButton, button, el, enterPresses, errorLine, radioCard } from './dom'
 import { beforeExtension, formatDateTime, formatSize } from './entry-text'
 import { keyFileChoice } from './key-fields'
 import { choose, dialog } from './modal'
+import { count } from './vault'
 import { signInTo, STORE_CLOUDS } from './sync-setup'
 
 // Services as the person meets them (docs/spec.md, Syncing with every
@@ -22,7 +23,7 @@ const copyName = (question: Question) =>
 function fileCard(where: string, file: ServiceFile, newer: boolean, known: boolean): HTMLElement {
   return el('div', { className: 'file-card' },
     el('b', {}, where), el('span', {}, file.name),
-    el('span', { className: 'hint' }, file.entries === null ? formatSize(file.size) : file.entries === 1 ? '1 entry' : `${file.entries} entries`),
+    el('span', { className: 'hint' }, file.entries === null ? formatSize(file.size) : count(file.entries)),
     el('span', { className: 'hint' }, file.changed ? `Changed ${formatDateTime(file.changed)}` : known ? 'Date not known' : 'Date not known: it may be newer'),
     ...(newer ? [el('span', { className: 'tag' }, 'Newer')] : []))
 }
@@ -102,13 +103,12 @@ function askDecision(question: Question): Promise<Answered | null> {
       go.disabled = !picked
     }
     const options = answers(question).map(({ answer: value, title, hint }) => {
-      const radio = el('input', { type: 'radio', name: 'service-answer', value, checked: value === picked })
+      const { card, radio } = radioCard('service-answer', value, value === picked, title, hint)
       radio.addEventListener('change', () => {
         picked = value
         show()
       })
-      return el('label', { className: 'source' }, radio, el('span', { className: 'dot' }),
-        el('span', { className: 'text' }, el('span', { className: 'title' }, title), el('span', { className: 'hint' }, hint)))
+      return card
     })
     show()
     return {

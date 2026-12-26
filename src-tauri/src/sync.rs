@@ -9,11 +9,11 @@ use pswm_core::dbfile::OpenError;
 use pswm_core::store::Store;
 use pswm_core::services::{self, Asking, ServiceStatus, Services};
 use pswm_core::sync_all::{sync_all, Pass};
+use pswm_core::syncs::SYNC_RUNNING;
 // The sync itself, for the rest of the app beside the driver here.
 pub use pswm_core::sync::{ensure_working_copy, is_pending, start};
 pub use crate::sync_driver::Status;
 use serde::Serialize;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -35,7 +35,7 @@ pub struct Shown {
     sync_off: bool,
     /// The person agreed that databases go to every service.
     agreed: bool,
-    services: Arc<Vec<ServiceStatus>>,
+    services: Vec<ServiceStatus>,
 }
 
 /// The app, as the driver sees it.
@@ -91,7 +91,7 @@ impl Host for App<'_> {
 fn shown(app: &AppHandle, status: Status) -> Shown {
     let store = app.state::<Store>();
     let (sync_name, sync_off, agreed) = store.read(|s| (s.current().map(|d| d.sync_name()), s.current().is_some_and(|d| d.sync_off), s.every_service));
-    Shown { status, sync_name, sync_off, agreed, services: Arc::new(app.state::<Services>().list(&store)) }
+    Shown { status, sync_name, sync_off, agreed, services: app.state::<Services>().list(&store) }
 }
 
 fn driver(app: &AppHandle) -> tauri::State<'_, Driver> {
@@ -121,7 +121,7 @@ pub fn alone<T>(app: &AppHandle, change: impl FnOnce() -> Result<T, String>) -> 
     // Taken only when no sync runs, which is tried until then.
     waiting(|| driver(app).alone(&App(app), || change.take().map(|change| change())))
         .flatten()
-        .unwrap_or_else(|| Err("A sync is running; try again in a moment".into()))
+        .unwrap_or_else(|| Err(SYNC_RUNNING.into()))
 }
 
 /// Tries `once` until it gives something, for [ALONE_WAIT] at most.

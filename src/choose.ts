@@ -1,5 +1,5 @@
 import { api, type Cloud, type Status } from './api'
-import { button, busyButton, el, enterPresses, errorLine } from './dom'
+import { button, busyButton, el, enterPresses, errorLine, radioCard } from './dom'
 import { askText, beforeExtension, choose } from './modal'
 import { createDatabase } from './new-database'
 import { signInTo } from './sync-setup'
@@ -87,12 +87,11 @@ export function renderChoose(container: HTMLElement, status: Status, options: Ch
   }, error.show, 'primary')
 
   const sources = SOURCES.map(([value, title, hint]) => {
-    const radio = el('input', { type: 'radio', name: 'source', value, checked: value === source })
+    const { card, radio } = radioCard('source', value, value === source, title, hint)
     radio.addEventListener('change', () => (source = value))
     // Enter continues; consumed, so the unlock screen that follows does not see it as a submit.
     enterPresses(next, radio)
-    return el('label', { className: 'source' }, radio, el('span', { className: 'dot' }),
-      el('span', { className: 'text' }, el('span', { className: 'title' }, title), el('span', { className: 'hint' }, hint)))
+    return card
   })
   // A store turned off in Settings › Modules is not offered (#412); were it
   // the one chosen, opening a local file is chosen instead. The core refuses
