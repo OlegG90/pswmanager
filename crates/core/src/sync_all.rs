@@ -142,7 +142,7 @@ fn most_urgent<'a>(services: impl Iterator<Item = &'a ServiceSync>) -> Option<&'
     })
 }
 
-pub(crate) fn in_step(result: &Result<Outcome, SyncError>) -> bool {
+fn in_step(result: &Result<Outcome, SyncError>) -> bool {
     matches!(result, Ok(Outcome::UpToDate | Outcome::Uploaded | Outcome::Downloaded(_) | Outcome::Merged(_)))
 }
 

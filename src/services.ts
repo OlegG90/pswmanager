@@ -28,15 +28,16 @@ function fileCard(where: string, file: ServiceFile, newer: boolean, known: boole
 }
 
 /** The master password or key file of the file there; null for not now. */
-async function askKey({ service, theirs }: Question): Promise<Answered | 'unknown' | null> {
+async function askKey({ id, service, theirs }: Question): Promise<Answered | 'unknown' | null> {
   const password = el('input', { type: 'password', ariaLabel: 'Master password of that file' })
   const error = errorLine()
   error.hideOnInput(password)
   const keyFile = keyFileChoice(null, error.show)
   const given = await dialog<Answered | 'unknown' | null>(`${theirs.name} in ${service} has another password`, null, (answer) => {
     const next = busyButton('Continue', 'Open the file with this key', async () => {
-      const step = await attempt(api.giveServiceKey(password.value, keyFile.value()))
+      const step = await attempt(api.giveServiceKey(id, password.value, keyFile.value()))
       if (step instanceof Error || step.step !== 'key') return answer(step)
+      id = step.question.id
       error.show('This master password or key file does not open it either')
     }, error.show, 'primary')
     enterPresses(next, password)
@@ -95,7 +96,7 @@ function askDecision(question: Question): Promise<Answered | null> {
   let picked: ServiceAnswer | null = oursIsOlder === null ? null : oursIsOlder ? 'useTheirs' : 'keepOurs'
   return dialog<Answered | null>(`Another database is in ${service}`, null, (answer) => {
     const go = busyButton('Replace', 'Do what is chosen above',
-      async () => picked && answer(await attempt(api.answerService(picked))), () => {}, 'primary')
+      async () => picked && answer(await attempt(api.answerService(question.id, picked))), () => {}, 'primary')
     const show = () => {
       go.textContent = picked === 'merge' ? 'Merge' : 'Replace'
       go.disabled = !picked
@@ -146,19 +147,27 @@ async function askLeftover(name: string, syncName: string, service: string): Pro
 /**
  * Takes the open database's joining with `service` from its `first` step to
  * its end, asking what each step asks. Resolves to what to tell the person,
- * or null when they put it off. `free` says whether the window may ask now.
+ * or null when they put it off. `free` says whether the window may ask now;
+ * `chosen` joins the file chosen by hand, when the first steps were about the
+ * one of the database's own name.
  */
-export async function settle(first: Promise<Step>, service: { title: string; syncName: string }, free = () => true): Promise<string | null> {
+export async function settle(first: Promise<Step>, service: { title: string; syncName: string }, free = () => true, chosen?: () => Promise<Step>): Promise<string | null> {
   let step: Answered = await first
+  const kept: string[] = []
   for (;;) {
     if (step instanceof Error) throw step.message
     switch (step.step) {
       case 'several':
         throw step.message
       case 'joined': {
-        const left = step.leftover && await askLeftover(step.leftover, service.syncName, service.title)
-        const kept = step.kept && `A copy of the file that gave way is kept: ${step.kept}`
-        return [left, kept].filter(Boolean).join(' · ') || `Joined with ${service.title}`
+        if (step.kept) kept.push(`A copy of the file that gave way is kept: ${step.kept}`)
+        if (!step.leftover && chosen) {
+          step = await attempt(chosen())
+          chosen = undefined
+          break
+        }
+        const left = step.leftover ? [await askLeftover(step.leftover, service.syncName, service.title)] : []
+        return [...left, ...kept].join(' · ') || `Joined with ${service.title}`
       }
       case 'key': {
         if (!free()) return null
@@ -170,7 +179,7 @@ export async function settle(first: Promise<Step>, service: { title: string; syn
         }
         const rest = await askReplace(step.question)
         if (!rest) return null
-        if (rest === 'replace') step = await attempt(api.answerService('keepOurs'))
+        if (rest === 'replace') step = await attempt(api.answerService(step.question.id, 'keepOurs'))
         break
       }
       case 'database': {
@@ -189,7 +198,9 @@ export async function chooseAnother(service: Service, about: { title: string; sy
   const files = await api.serviceFiles(service)
   if (!files.length) throw `There is no other .kdbx file for this database in ${about.title}`
   const picked = await choose(`Join this database with which file in ${about.title}? The result is kept there as ${about.syncName}.`, files.map((f) => f.name))
-  return picked === null ? null : settle(api.chooseServiceFile(service, files[picked]), about)
+  if (picked === null) return null
+  const join = () => api.chooseServiceFile(service, files[picked])
+  return settle(join(), about, undefined, join)
 }
 
 /**

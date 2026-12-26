@@ -50,7 +50,7 @@ export function syncServices(screen: SyncScreen, unlocked: boolean) {
           ? [act('Sign in', `Sign in to ${title} again`, title, async () => (await signInTo(service.cloud, waiting)) && api.syncNow(), 'primary')] : []),
         ...(decide && unlocked
           ? [act(needs === 'key' ? 'Enter key…' : 'Decide…', 'Say what to do with the file there', title, () => settle(api.askAboutService(service), about), 'primary')] : []),
-        ...(unlocked && !status.syncOff && !decide && needs === null
+        ...(unlocked && s.joinable && needs === null
           ? [act('Choose another file…', `Join this database with a file of another name in ${title}`, title, () => chooseAnother(service, about))] : []),
         act('Disconnect…', `Sync no database with ${title} any more`, title, () => disconnectService(service, title))))
   }

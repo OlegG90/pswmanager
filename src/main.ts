@@ -1103,10 +1103,14 @@ function showSyncStatus(status: SyncStatus) {
 
 const busyAsking = () => isAsking() || isEditing()
 
+let askingAboutServices = false
+
 /** Asks about the files met in services that wait for the person, each once
  *  per unlock; after that, *Settings → Sync* has the buttons. */
 async function askAboutServices({ services, syncName, busy }: SyncStatus) {
-  if (busy) return // what the sync finds comes with its end
+  // What the sync finds comes with its end; the app keeps one question at a time.
+  if (busy || askingAboutServices) return
+  askingAboutServices = true
   for (const { service, title, needs } of services) {
     if (needs !== 'key' && needs !== 'decision') continue
     if (!screens.askAbout(`service ${JSON.stringify(service)}`, busyAsking())) continue
@@ -1117,6 +1121,7 @@ async function askAboutServices({ services, syncName, busy }: SyncStatus) {
       if (screens.unlocked) notify(String(e), 6)
     }
   }
+  askingAboutServices = false
 }
 
 /** The *Enter key…* button while the file on this PC needs a key, and the dialog the first time. */

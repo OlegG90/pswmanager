@@ -7,7 +7,7 @@ use crate::sync_driver::{Driver, Host};
 use crate::Session;
 use pswm_core::dbfile::OpenError;
 use pswm_core::store::Store;
-use pswm_core::services::{self, ServiceStatus, Services};
+use pswm_core::services::{self, Asking, ServiceStatus, Services};
 use pswm_core::sync_all::{sync_all, Pass};
 // The sync itself, for the rest of the app beside the driver here.
 pub use pswm_core::sync::{ensure_working_copy, is_pending, start};
@@ -62,6 +62,10 @@ impl Host for App<'_> {
         let pass = self.0.state::<Services>().sync(&self.0.state::<Store>(), &self.0.state::<Session>());
         if let Some(changed) = pass.taken() {
             crate::databases::show_changes(self.0, changed.to_vec());
+        }
+        if let Some(key_file) = self.0.state::<Asking>().key_taken(&self.0.state::<Session>()) {
+            // Saved with the next change to the list when it cannot be now.
+            let _ = crate::databases::key_taken_over(self.0.clone(), key_file);
         }
         pass
     }

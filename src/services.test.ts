@@ -3,6 +3,7 @@ import type { Question } from './api'
 import { answers } from './services'
 
 const question = (oursIsOlder: boolean | null): Question => ({
+  id: 1,
   service: 'WebDAV',
   ours: { name: 'Personal.kdbx', size: 10, entries: 2, changed: null },
   theirs: { name: 'Personal.kdbx', size: 20, entries: 1, changed: null },

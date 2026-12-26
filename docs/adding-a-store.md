@@ -22,8 +22,8 @@ core (`crates/core`), and the store's network code lives in the core beside the 
    `GooglePlugin`, `OneDrivePlugin`, `DocumentPlugin`) each implement `StorePlugin`: `id`, `title`,
    `hint`, `needs_network`, `list`, `create`, `open`, `provider`, `describe`, `name`, and
    `optional` where it cannot be turned off. A new store adds one
-   plugin and registers it in `store_plugins()`, in the order the sync setup should offer it. The
-   `title` and `hint` are what the settings and the sync setup show — the single source, kept in the
+   plugin and registers it in `store_plugins()`, in the order the apps should offer it. The
+   `title` and `hint` are what the settings and the lists of stores show — the single source, kept in the
    core, with no copy in the frontend.
 
 3. **Where a synced file lives.** [Location] is the serialized form the state file keeps. A new store

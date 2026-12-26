@@ -136,14 +136,21 @@ fn failed(message: impl ToString) -> SyncError {
     SyncError::Failed(message.to_string())
 }
 
-/// The unlocked current database, when it may join a service.
-fn joining(store: &Store, session: &Session) -> Result<Known, SyncError> {
+/// The unlocked current database, when it may join `service`: nothing stands
+/// in the way of a file it has there already.
+fn joining(store: &Store, session: &Session, service: Option<&Service>) -> Result<Known, SyncError> {
     if !session.is_unlocked() {
         return Err(failed("Unlock the database first"));
     }
     let known = store.read(|s| s.current().cloned()).ok_or_else(|| failed("Choose a database first"))?;
     if known.sync_off {
         return Err(failed("Syncing is turned off for this database"));
+    }
+    if service.is_some_and(|s| known.file_in(s).is_some()) {
+        return Ok(known);
+    }
+    if service.is_some_and(|s| known.lives_in(s)) {
+        return Err(failed("The database's own file is in that folder"));
     }
     if let Some(other) = store.read(|s| s.name_taken_by(&known.file).map(Known::title)) {
         return Err(failed(format!("{other} syncs as {} already: rename one of the two files", known.sync_name())));
@@ -152,8 +159,8 @@ fn joining(store: &Store, session: &Session) -> Result<Known, SyncError> {
 }
 
 /// [joining] for the database that met a file: another may be open by now.
-fn joining_with(store: &Store, session: &Session, database: &Path) -> Result<Known, SyncError> {
-    let known = joining(store, session)?;
+fn joining_with(store: &Store, session: &Session, service: Option<&Service>, database: &Path) -> Result<Known, SyncError> {
+    let known = joining(store, session, service)?;
     if known.file != database {
         return Err(failed("Another database is open now"));
     }
@@ -178,7 +185,7 @@ fn only_one(files: Vec<CloudFile>, name: &str) -> Result<Option<CloudFile>, Vec<
 /// there, or by uploading it as a new one. For a service it is joined with
 /// already, whose file another device replaced, it asks the same.
 pub fn join(store: &Store, session: &Session, service: &Service) -> Result<Meeting, SyncError> {
-    let known = joining(store, session)?;
+    let known = joining(store, session, Some(service))?;
     sync::service_on(store, service)?;
     if let Some(location) = known.file_in(service).cloned() {
         return meet(store, session, &known, location, false);
@@ -207,7 +214,7 @@ pub fn join(store: &Store, session: &Session, service: &Service) -> Result<Meeti
 /// The files in `service` the unlocked database may be joined with by hand:
 /// not the one it has there, nor another listed database's.
 pub fn choices(store: &Store, session: &Session, service: &Service) -> Result<Vec<CloudFile>, SyncError> {
-    let known = joining(store, session)?;
+    let known = joining(store, session, Some(service))?;
     sync::service_on(store, service)?;
     let name = known.sync_name();
     let files = service.list()?;
@@ -230,7 +237,7 @@ fn taken(state: &store::State, location: &Location) -> bool {
 /// chose in `service`. A file of the sync name there is joined first, and what
 /// that asks is what this gives; the result is written under the sync name.
 pub fn choose(store: &Store, session: &Session, service: &Service, file: CloudFile) -> Result<Meeting, SyncError> {
-    let known = joining(store, session)?;
+    let known = joining(store, session, Some(service))?;
     sync::service_on(store, service)?;
     let files = service.list()?;
     if let Err(several) = only_one(files.clone(), &file.name) {
@@ -254,7 +261,7 @@ pub fn choose(store: &Store, session: &Session, service: &Service, file: CloudFi
         let joined = store.read(|s| s.current().and_then(|d| d.file_in(service).cloned())).ok_or_else(|| failed("The database is not synced"))?;
         sync::sync_one(&joined, store, session, &known.file)?;
     }
-    let known = joining_with(store, session, &known.file)?;
+    let known = joining_with(store, session, Some(service), &known.file)?;
     meet(store, session, &known, location, true)
 }
 
@@ -274,7 +281,7 @@ fn meet(store: &Store, session: &Session, known: &Known, location: Location, cho
 /// a file it opens is joined or asked about as any other. One it does not open
 /// is asked for again.
 pub fn with_key(store: &Store, session: &Session, met: Met, key: DatabaseKey) -> Result<Meeting, SyncError> {
-    let known = joining_with(store, session, &met.database)?;
+    let known = joining_with(store, session, met.location.service().as_ref(), &met.database)?;
     weigh(store, session, &known, met, Some(key))
 }
 
@@ -330,7 +337,7 @@ fn open_given(raw: &[u8], key: DatabaseKey) -> Result<Option<(Database, Database
 /// database's. Nothing is done when the file in the service changed since the
 /// question was asked, which is then asked anew ([join]).
 pub fn answer(store: &Store, session: &Session, met: Met, answer: Answer) -> Result<Joined, SyncError> {
-    let known = joining_with(store, session, &met.database)?;
+    let known = joining_with(store, session, met.location.service().as_ref(), &met.database)?;
     if let Some(service) = met.location.service() {
         sync::service_on(store, &service)?;
     }

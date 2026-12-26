@@ -12,8 +12,8 @@ See [docs/spec.md](docs/spec.md) for the specification and [PRIVACY.md](PRIVACY.
 2. The exe is not code-signed, so on first run Windows SmartScreen asks: choose *More info → Run anyway*.
 3. Choose the database: **Create a new database**, **Open a local file** (a `.kdbx` on this PC), or open
    one from a folder such as a NAS share, from Dropbox, Google Drive or OneDrive (signing in through the
-   browser); a database opened from a store is kept in a file on this PC that stays in step with it. Sync
-   for the open database is set up or stopped in *Settings → Sync*. Several databases can be in the list;
+   browser); a database opened from a store is kept in a file on this PC that stays in step with it. The
+   services every database is kept in are connected in *Settings → Sync*. Several databases can be in the list;
    one is open at a time. A SafeInCloud export converts with [sic2kdbx](tools/sic2kdbx/README.md).
 4. The app lives in the notification area; `Ctrl+Alt+P` shows or hides the window. Settings: `Ctrl+,`.
 

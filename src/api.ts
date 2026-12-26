@@ -72,6 +72,8 @@ export interface ServiceStatus {
   standing: 'good' | 'waiting' | 'bad'
   /** What the person has to do for it to go on. */
   needs: 'signIn' | 'key' | 'decision' | null
+  /** The current database may be joined with a file of another name there. */
+  joinable: boolean
 }
 
 /** One of the two files a question is about. */
@@ -86,6 +88,8 @@ export interface ServiceFile {
 
 /** A file met in a service, for the person to say what to do with it. */
 export interface Question {
+  /** Its key and its answer name it. */
+  id: number
   /** The service, as its title. */
   service: string
   ours: ServiceFile
@@ -603,8 +607,8 @@ export const api = {
   serviceFiles: (service: Service) => invoke<CloudFile[]>('service_files', { service }),
   chooseServiceFile: (service: Service, file: CloudFile) => invoke<Step>('choose_service_file', { service, file }),
   /** The key of the file asked about; the step is `key` again when it does not open it. */
-  giveServiceKey: (password: string, keyFile: string | null) => invoke<Step>('give_service_key', { password, keyFile }),
-  answerService: (answer: ServiceAnswer) => invoke<Step>('answer_service', { answer }),
+  giveServiceKey: (id: number, password: string, keyFile: string | null) => invoke<Step>('give_service_key', { id, password, keyFile }),
+  answerService: (id: number, answer: ServiceAnswer) => invoke<Step>('answer_service', { id, answer }),
   /** Deletes the file chosen by hand from its service. */
   deleteLeftover: () => invoke<void>('delete_leftover'),
   signInToCloud: (cloud: Cloud) => invoke<CloudFile[]>('sign_in_to_cloud', { cloud }),

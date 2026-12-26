@@ -8,7 +8,7 @@ use crate::remote::{CloudFile, Location, Service};
 use crate::session::Session;
 use crate::store::{Known, State, Store};
 use crate::sync::{self, behind, merged_entries, Outcome, SyncError};
-use crate::sync_all::{in_step, sync_all, Pass};
+use crate::sync_all::{sync_all, Pass};
 use crate::vault;
 use chrono::{DateTime, Local};
 use keepass::DatabaseKey;
@@ -73,6 +73,8 @@ pub struct ServiceStatus {
     pub text: String,
     pub standing: Standing,
     pub needs: Option<Needs>,
+    /// Whether the current database may be joined with a file of another name there.
+    pub joinable: bool,
 }
 
 impl Services {
@@ -106,6 +108,7 @@ impl Services {
     }
 
     fn join_one(&self, store: &Store, session: &Session, service: &Service) -> Result<(), SyncError> {
+        sync::service_on(store, service)?;
         let before = {
             let refused = self.refused.lock().unwrap();
             refused.iter().find(|r| r.service == *service).map(|r| (r.location.clone(), r.revision.clone(), r.why.clone()))
@@ -167,6 +170,9 @@ impl Services {
         let waiting: Vec<_> = known.as_ref().map(behind).unwrap_or_default().iter().filter_map(Location::service).collect();
         let seen = self.seen.lock().unwrap();
         let status = |service: Service| {
+            // Nothing goes anywhere new before the person agreed, nor to the
+            // folder the database's own file is in.
+            let joinable = known.as_ref().is_some_and(|d| !d.sync_off && (d.file_in(&service).is_some() || started && !d.lives_in(&service)));
             let last = seen.iter().find(|s| s.service == service);
             let (text, standing, needs) = match &known {
                 None => (String::new(), Standing::Waiting, None),
@@ -180,7 +186,7 @@ impl Services {
                     None => ("Not checked yet".into(), Standing::Waiting, None),
                 },
             };
-            ServiceStatus { title: service.title(), name: service.describe(), text, standing, needs, service }
+            ServiceStatus { title: service.title(), name: service.describe(), text, standing, needs, joinable, service }
         };
         services.into_iter().map(status).collect()
     }
@@ -218,7 +224,7 @@ pub fn summary(store: &Store, pass: &Pass) -> (String, bool) {
         Ok(Outcome::Paused) => (format!("{title} is turned off in Settings › Modules"), true),
         Ok(_) => (format!("Synced {time}"), false),
         Err(SyncError::Offline(_)) if pass.in_step() > 0 => {
-            let offline = pass.services().iter().filter(|s| !in_step(&s.result)).filter_map(|s| s.location.service()).map(|s| s.title());
+            let offline = pass.services().iter().filter(|s| matches!(s.result, Err(SyncError::Offline(_)))).filter_map(|s| s.location.service()).map(|s| s.title());
             (format!("Synced with {} of {} — {} offline", pass.in_step(), pass.services().len(), offline.collect::<Vec<_>>().join(", ")), true)
         }
         Err(SyncError::Offline(_)) if store.read(|s| s.current().is_some_and(sync::is_pending)) => ("Changes waiting — offline".into(), true),
@@ -271,12 +277,15 @@ pub fn start(store: &Store) -> Result<(), String> {
         .map_err(|e| format!("Cannot save the choice: {e}"))
 }
 
+/// Refused until the person agreed that databases go to every service.
+fn agreed(store: &Store) -> Result<(), String> {
+    store.read(|s| s.every_service).then_some(()).ok_or_else(|| "Say first that databases may go to every service".into())
+}
+
 /// Connects `service`: every database is kept there from now on.
 pub fn connect(store: &Store, service: Service) -> Result<(), String> {
     sync::service_on(store, &service).map_err(message)?;
-    if !store.read(|s| s.every_service) {
-        return Err("Say first that databases may go to every service".into());
-    }
+    agreed(store)?;
     store
         .update_if(|s| {
             let new = !s.services.contains(&service);
@@ -337,6 +346,8 @@ impl From<&Side> for FileSide {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Question {
+    /// The answer names it: another file may have been met meanwhile.
+    id: u64,
     /// The service, as [Service::title].
     service: String,
     ours: FileSide,
@@ -346,9 +357,9 @@ pub struct Question {
 }
 
 impl Question {
-    fn of(met: &Met) -> Question {
+    fn of(met: &Met, id: u64) -> Question {
         let service = met.location.service().map_or_else(|| met.location.name().to_string(), |s| s.title());
-        Question { service, ours: (&met.ours).into(), theirs: (&met.theirs).into(), ours_is_older: met.ours_is_older() }
+        Question { id, service, ours: (&met.ours).into(), theirs: (&met.theirs).into(), ours_is_older: met.ours_is_older() }
     }
 }
 
@@ -376,8 +387,14 @@ pub type GivenKey = (DatabaseKey, Option<PathBuf>);
 
 #[derive(Default)]
 struct Asked {
+    /// Of the last question.
+    id: u64,
     met: Option<Met>,
+    /// The key given for `met`.
     key: Option<GivenKey>,
+    /// The key given for a file joined since, which the database may take at a
+    /// sync ([Asking::key_taken]).
+    joined_key: Option<GivenKey>,
     leftover: Option<Leftover>,
 }
 
@@ -389,27 +406,36 @@ pub struct Asking(Mutex<Asked>);
 impl Asking {
     /// Looks at the file in `service` afresh and says what it asks.
     pub fn ask(&self, store: &Store, session: &Session, service: &Service) -> Result<Step, String> {
-        self.forget();
+        self.may_join(store, service)?;
         self.step(session, join::join(store, session, service))
     }
 
     /// Joins with `file`, one of another name, chosen by hand ([join::choose]).
     pub fn choose(&self, store: &Store, session: &Session, service: &Service, file: CloudFile) -> Result<Step, String> {
-        self.forget();
+        self.may_join(store, service)?;
         self.step(session, join::choose(store, session, service, file))
     }
 
-    /// The key of the file asked about; one that does not open it is asked for again.
-    pub fn give_key(&self, store: &Store, session: &Session, password: Option<&str>, key_file: Option<PathBuf>) -> Result<Step, String> {
+    /// Lets go of the last question; refused where the database has no file and
+    /// the person did not agree yet that it may go there.
+    fn may_join(&self, store: &Store, service: &Service) -> Result<(), String> {
+        let mut asked = self.0.lock().unwrap();
+        (asked.met, asked.key, asked.leftover) = (None, None, None);
+        let joined = store.read(|s| s.current().is_some_and(|d| d.file_in(service).is_some()));
+        if joined { Ok(()) } else { agreed(store) }
+    }
+
+    /// The key of the file question `id` is about; one that does not open it is asked for again.
+    pub fn give_key(&self, store: &Store, session: &Session, id: u64, password: Option<&str>, key_file: Option<PathBuf>) -> Result<Step, String> {
         let key = vault::key(password, key_file.as_deref()).map_err(|e| e.to_string())?;
-        let met = self.met()?;
+        let met = self.met(id)?;
         self.0.lock().unwrap().key = Some((key.clone(), key_file));
         self.step(session, join::with_key(store, session, met, key))
     }
 
-    /// What to do with the two files.
-    pub fn answer(&self, store: &Store, session: &Session, answer: Answer) -> Result<Step, String> {
-        let met = self.met()?;
+    /// What to do with the two files question `id` is about.
+    pub fn answer(&self, store: &Store, session: &Session, id: u64, answer: Answer) -> Result<Step, String> {
+        let met = self.met(id)?;
         self.step(session, join::answer(store, session, met, answer).map(Meeting::Joined))
     }
 
@@ -423,36 +449,55 @@ impl Asking {
         })
     }
 
-    /// The key given for the file joined last, which the database may take
-    /// at the next sync; not given twice.
-    pub fn take_key(&self) -> Option<GivenKey> {
-        self.0.lock().unwrap().key.take()
+    /// Whether a key given for a file joined waits for the sync that decides
+    /// if the database takes it.
+    pub fn key_waits(&self) -> bool {
+        self.0.lock().unwrap().joined_key.is_some()
+    }
+
+    /// The database took the key given for a file, at the sync just done: says
+    /// so once, with its key file. A sync that reached nothing leaves it for a
+    /// later one.
+    pub fn key_taken(&self, session: &Session) -> Option<Option<PathBuf>> {
+        let mut asked = self.0.lock().unwrap();
+        let (key, _) = asked.joined_key.as_ref()?;
+        if !matches!(session.read(|v| v.uses_key(key)), Ok(Ok(true))) {
+            return None;
+        }
+        asked.joined_key.take().map(|(_, key_file)| key_file)
     }
 
     pub fn forget(&self) {
-        *self.0.lock().unwrap() = Asked::default();
+        let mut asked = self.0.lock().unwrap();
+        *asked = Asked { id: asked.id, ..Asked::default() };
     }
 
-    fn met(&self) -> Result<Met, String> {
-        self.0.lock().unwrap().met.take().ok_or_else(|| "The question is not open any more: look at the service again".into())
+    fn met(&self, id: u64) -> Result<Met, String> {
+        let mut asked = self.0.lock().unwrap();
+        let met = if asked.id == id { asked.met.take() } else { None };
+        met.ok_or_else(|| "The question is not open any more: look at the service again".into())
     }
 
     fn step(&self, session: &Session, meeting: Result<Meeting, SyncError>) -> Result<Step, String> {
         let mut asked = self.0.lock().unwrap();
+        asked.id += 1;
         let (step, met) = match meeting.map_err(message)? {
             Meeting::Joined(joined) => {
                 let leftover = joined.leftover.as_ref().map(|l| l.location.file_name());
                 asked.leftover = joined.leftover;
+                if let Some(key) = asked.key.take() {
+                    asked.joined_key = Some(key);
+                }
                 (Step::Joined { kept: joined.kept.map(|p| p.display().to_string()), leftover }, None)
             }
             Meeting::Several(files) => (Step::Several { message: several(&files) }, None),
-            Meeting::OtherKey(met) => (Step::Key { question: Question::of(&met) }, Some(met)),
-            Meeting::OtherDatabase(met) => (Step::Database { question: Question::of(&met) }, Some(met)),
+            Meeting::OtherKey(met) => (Step::Key { question: Question::of(&met, asked.id) }, Some(met)),
+            Meeting::OtherDatabase(met) => (Step::Database { question: Question::of(&met, asked.id) }, Some(met)),
         };
         asked.met = met.map(|met| *met);
         // Locked meanwhile: the lock forgot the question before it was here.
         if !session.is_unlocked() {
-            *asked = Asked::default();
+            *asked = Asked { id: asked.id, ..Asked::default() };
         }
         Ok(step)
     }
@@ -466,6 +511,10 @@ impl State {
         if known.sync_off || self.name_taken_by(&known.file).is_some() {
             return Vec::new();
         }
+        self.lacking(known)
+    }
+
+    fn lacking(&self, known: &Known) -> Vec<Service> {
         self.services.iter().filter(|s| known.file_in(s).is_none() && !known.lives_in(s)).cloned().collect()
     }
 
@@ -475,7 +524,7 @@ impl State {
         if !self.every_service || known.sync_off {
             return Vec::new();
         }
-        self.services.iter().filter(|s| known.file_in(s).is_none() && !known.lives_in(s)).cloned().collect()
+        self.lacking(known)
     }
 
     /// Whether the current database syncs: it has a file in a service, or is to join one.
@@ -606,7 +655,8 @@ mod tests {
         assert_eq!(going.iter().map(|g| (g.now.clone(), g.also.clone())).collect::<Vec<_>>(), [(named(share), named(nas)), (named(nas), named(share))]);
         assert_eq!(app.sync().services().len(), 1);
         assert!(!app.there().exists());
-        assert_eq!(app.stands().text, "This database is not there yet");
+        assert_eq!((app.stands().text.as_str(), app.stands().joinable), ("This database is not there yet", false));
+        assert!(app.asking.ask(&app.device.store, &app.device.session, &app.nas()).is_err());
 
         start(&app.device.store).unwrap();
         assert_eq!(plan(&app.device.store), Ok(Vec::new()), "asked once");
@@ -632,9 +682,12 @@ mod tests {
 
         let Step::Database { question } = app.ask() else { panic!("a question") };
         assert_eq!((question.service.as_str(), question.ours_is_older), ("Folder nas", Some(false)));
-        let answered = app.asking.answer(&app.device.store, &app.device.session, Answer::KeepOurs).unwrap();
+        let answer = |id| app.asking.answer(&app.device.store, &app.device.session, id, Answer::KeepOurs);
+        assert!(answer(question.id + 1).is_err(), "another question's");
+        let Step::Database { question } = app.ask() else { panic!("a question") };
+        let answered = answer(question.id).unwrap();
         assert!(matches!(answered, Step::Joined { kept: Some(_), leftover: None }));
-        assert!(app.asking.answer(&app.device.store, &app.device.session, Answer::KeepOurs).is_err(), "answered once");
+        assert!(answer(question.id).is_err(), "answered once");
         app.assert_settled();
     }
 
@@ -652,13 +705,41 @@ mod tests {
     fn the_key_is_asked_for_until_it_opens_the_file() {
         let app = connected();
         app.put_other("theirs");
-        assert!(matches!(app.ask(), Step::Key { .. }));
-        let give = |password| app.asking.give_key(&app.device.store, &app.device.session, Some(password), None).unwrap();
-        assert!(matches!(give("a guess"), Step::Key { .. }));
-        assert!(matches!(give("theirs"), Step::Database { .. }));
+        let Step::Key { question } = app.ask() else { panic!("a key") };
+        let give = |id, password| app.asking.give_key(&app.device.store, &app.device.session, id, Some(password), None).unwrap();
+        let Step::Key { question } = give(question.id, "a guess") else { panic!("the key again") };
+        let Step::Database { question } = give(question.id, "theirs") else { panic!("another database") };
         app.asking.forget();
-        assert!(app.asking.answer(&app.device.store, &app.device.session, Answer::Merge).is_err(), "gone with the lock");
-        assert!(app.asking.take_key().is_none());
+        assert!(app.asking.answer(&app.device.store, &app.device.session, question.id, Answer::Merge).is_err(), "gone with the lock");
+        assert!(!app.asking.key_waits());
+    }
+
+    #[test]
+    fn a_key_given_is_taken_over_at_the_sync_that_brings_the_newer_change_of_it() {
+        let app = connected();
+        app.assert_settled();
+        // Another device moved the file there to a new key.
+        let theirs = || DatabaseKey::new().with_password("theirs");
+        rewrite(&app.there(), key(), theirs(), |db| db.meta.master_key_changed = Some(chrono::Utc::now().naive_utc() + chrono::Duration::days(1)));
+        app.sync();
+        assert_eq!(app.stands().needs, Some(Needs::Key));
+        // Another listed database has its name: no reason to refuse the key.
+        let working = app.working();
+        app.device.store.update(|s| {
+            s.select(app.device.store.dir().join("other").join("base.kdbx"));
+            s.current = Some(working);
+        }).unwrap();
+        let Step::Key { question } = app.ask() else { panic!("a key") };
+        let step = app.asking.give_key(&app.device.store, &app.device.session, question.id, Some("theirs"), Some("k.keyx".into()));
+        assert!(step.is_err(), "no such key file");
+        let step = app.asking.give_key(&app.device.store, &app.device.session, question.id, Some("theirs"), None).unwrap();
+        assert!(matches!(step, Step::Joined { .. }), "{step:?}");
+        assert!(app.asking.key_waits());
+        assert_eq!(app.asking.key_taken(&app.device.session), None, "not before the sync");
+        app.services.look_again(&app.device.store);
+        app.sync();
+        assert_eq!(app.asking.key_taken(&app.device.session), Some(None));
+        assert_eq!(app.asking.key_taken(&app.device.session), None, "said once");
     }
 
     #[test]
@@ -710,6 +791,7 @@ mod tests {
         connect(&app.device.store, own.clone()).unwrap();
         app.assert_settled();
         let stands = app.services.list(&app.device.store).into_iter().find(|s| s.service == own).unwrap();
-        assert_eq!(stands.text, "This database's own file is in this folder");
+        assert_eq!((stands.text.as_str(), stands.joinable), ("This database's own file is in this folder", false));
+        assert!(app.asking.ask(&app.device.store, &app.device.session, &own).is_err());
     }
 }

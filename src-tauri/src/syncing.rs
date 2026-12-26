@@ -1,7 +1,7 @@
 //! The services every database is kept in: connected and disconnected, the
 //! questions a file met there raises, and a sync now. The syncs themselves run
 //! in `sync`; what they do is `pswm_core::services`'.
-use crate::databases::{can_switch, choose, key_taken_over, save_as, show_changes, sign_out_unused, Status};
+use crate::databases::{can_switch, choose, save_as, show_changes, sign_out_unused, Status};
 use crate::{pick, sync};
 use pswm_core::join::Answer;
 use pswm_core::remote::{self, Cloud, CloudFile, Service};
@@ -170,18 +170,18 @@ pub fn choose_service_file(app: AppHandle, service: Service, file: CloudFile) ->
     step(&app, |asking, store, session| asking.choose(store, session, &service, file))
 }
 
-/// The master password and / or key file of the file asked about.
+/// The master password and / or key file of the file question `id` is about.
 #[tauri::command(async)]
-pub fn give_service_key(app: AppHandle, password: String, key_file: Option<String>) -> Result<Step, String> {
+pub fn give_service_key(app: AppHandle, id: u64, password: String, key_file: Option<String>) -> Result<Step, String> {
     let password = Zeroizing::new(password);
     let password = Some(password.as_str()).filter(|p| !p.is_empty());
-    step(&app, |asking, store, session| asking.give_key(store, session, password, key_file.map(PathBuf::from)))
+    step(&app, |asking, store, session| asking.give_key(store, session, id, password, key_file.map(PathBuf::from)))
 }
 
-/// What to do with the file asked about.
+/// What to do with the file question `id` is about.
 #[tauri::command(async)]
-pub fn answer_service(app: AppHandle, answer: Answer) -> Result<Step, String> {
-    step(&app, |asking, store, session| asking.answer(store, session, answer))
+pub fn answer_service(app: AppHandle, id: u64, answer: Answer) -> Result<Step, String> {
+    step(&app, |asking, store, session| asking.answer(store, session, id, answer))
 }
 
 /// Deletes the file chosen by hand from its service, once the database went there.
@@ -202,15 +202,9 @@ fn step(app: &AppHandle, take: impl FnOnce(&Asking, &Store, &Session) -> Result<
     app.state::<Services>().look_again(&store);
     // The other database may be the open one now, or merged into it.
     show_changes(app, Vec::new());
-    let Some((key, key_file)) = asking.take_key() else {
-        sync::request(app);
-        return Ok(step);
-    };
-    // The key follows the newer change with the sync's merge.
-    sync::sync_and_wait(app);
-    if session.read(|v| v.uses_key(&key))?? {
-        key_taken_over(app.clone(), key_file)?;
-    }
+    // The key follows the newer change with the sync's merge, waited for so
+    // that the window finds it done.
+    if asking.key_waits() { sync::sync_and_wait(app) } else { sync::request(app) }
     Ok(step)
 }
 

@@ -35,7 +35,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "show" => window::show(app),
             "lock" => crate::databases::lock_now(app),
-            "sync" => crate::sync::request(app),
+            "sync" => crate::syncing::sync_now(app.clone()),
             "autostart" => {
                 let _ = set_autostart(app, !autostart_enabled(app));
                 // An open settings screen shows the new state.

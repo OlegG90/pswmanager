@@ -1210,7 +1210,8 @@ start of the app), *Sign in again*, *Another database is there under this name*,
 **After the update** each database keeps the store it syncs with, and that store becomes a service. Before
 anything goes anywhere new, the app shows at the unlock which database will go to which service: **Start**, or **Later**,
 which leaves everything as it was and asks again at the next unlock. Until then *Settings → Sync* has **Start…**, and
-*Connect a service…* asks the same first. When nothing would change (one service, or none), nothing is asked. The state
+*Connect a service…* asks the same first. When nothing would change (every database
+is in the one service there is, say), nothing is asked. The state
 file keeps the agreement (`everyService`); without it the services are those the databases sync with, as on the phone.
 
 ## Command line
@@ -1314,17 +1315,17 @@ the card ones in `card.rs`), and the autofill router reads which fillers are tur
   stores only — where off has a point; the import
   and export formats stay on, as hiding one only loses a feature. A folder (and Android's platform
   document) cannot be turned off: it is how the app reaches a file at all, with no connection of its own
-  (`StorePlugin::optional`), and a setting that says otherwise is ignored. A store a database in the list
-  syncs with cannot be turned off either: its switch is disabled, saying why, and the core refuses the
-  setting until the database stops syncing there. The autofill categories are not offered on Windows: the autofill router runs on Android only,
+  (`StorePlugin::optional`), and a setting that says otherwise is ignored. A connected store, or one a
+  database in the list syncs with, cannot be turned off either: its switch is disabled, saying why, and the core refuses
+  the setting until it is disconnected (on the phone, until the database stops syncing there). The autofill categories are not offered on Windows: the autofill router runs on Android only,
   so a switch here would change nothing while Auto-Type and the browser extension go on filling.
   Disabled means absent, the same on both apps: a hidden tool is not offered; a file whose importer or
   exporter is off is refused with that said; nothing new links to a store that is off, and a database
   synced there (only with a setting kept from before a store in use could not be turned off) pauses
-  until the store is turned back on or syncing stops — its status line says the store is turned off and
+  until the store is turned back on or disconnected — its status line says the store is turned off and
   that changes wait here, never "Synced"; a filler that is off offers nothing
   and refuses, read again at each unlock on the device that autofills.
-- **Phase 2** put the sync setup's store list behind the registry too, and `docs/adding-a-store.md`
+- **Phase 2** put the list of stores behind the registry too, and `docs/adding-a-store.md`
   describes how a new store is added (a `StorePlugin` plus its `Location` variant, UI labels and specs).
   Windows' choose screen leaves out a store that is off, too. Both apps refuse a module that is off
   through the same core checks (`modules::check_importer`, `check_exporter`, `check_cloud`).

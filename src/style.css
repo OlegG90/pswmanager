@@ -2052,6 +2052,7 @@ dialog.modal.form {
 
 .modal table.plan {
   width: 100%;
+  table-layout: fixed;
   margin-bottom: 16px;
   border-collapse: collapse;
 }
@@ -2326,15 +2327,20 @@ ul.type-choices {
 
 /* A connected service: a dot for how it stands, its name and status, its buttons. */
 .setting.service {
+  flex-wrap: wrap;
   justify-content: flex-start;
 }
 
+/* A folder's path may be long: it breaks anywhere, and the buttons go below it. */
 .setting.service > div {
-  flex: 1;
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .setting.service .sync-control {
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .standing {
