@@ -34,6 +34,8 @@ void listen<boolean>('locked', (e) => {
 // ------------------------------------------------------------ sync
 
 void listen<Synced>('synced', (e) => applySync(e.payload))
+/** Joining a service changed the open database; the sync that follows has the list read it. */
+void listen('database-changed', () => (app.listingOld = true))
 
 /** Syncs on its own while unlocked: coming back to the app after a minute
  *  (see appState); going away sends what is waiting. The backend syncs as

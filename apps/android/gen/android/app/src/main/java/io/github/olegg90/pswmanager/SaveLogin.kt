@@ -31,7 +31,7 @@ class SaveLogin(
   private val cancelled: () -> Unit,
   private val failed: (String) -> Unit,
 ) {
-  private var cloud = true
+  private var network = true
   /** A login is being saved: no second save meanwhile. */
   private var busy = false
 
@@ -52,7 +52,7 @@ class SaveLogin(
   private fun show(answer: Answer) {
     if (answer !is Answer.Ok) return failed(answer.why)
     val choices = answer.json
-    cloud = choices.getBoolean("cloud")
+    network = choices.getBoolean("network")
     val entries = choices.getJSONArray("entries").let { all -> (0 until all.length()).map { all.getJSONObject(it) } }
       .sortedBy { it.optString("username") != username }
     val pad = (24 * activity.resources.displayMetrics.density).toInt()
@@ -103,7 +103,7 @@ class SaveLogin(
     val title = caller.origin?.let { Uri.parse(it).host } ?: activity.appLabel(caller.packageName)
     thread {
       val answer = Answer.of(ProviderBridge.saveLogin(id, caller.origin, caller.packageName, caller.certificate, title, username, password, confirmed))
-      if (answer is Answer.Ok) UploadWorker.schedule(activity.applicationContext, ProviderBridge.state(activity), cloud)
+      if (answer is Answer.Ok) UploadWorker.schedule(activity.applicationContext, ProviderBridge.state(activity), network)
       activity.runOnUiThread {
         when (answer) {
           is Answer.Ok -> {

@@ -20,7 +20,7 @@ import kotlin.concurrent.thread
 class AutofillCardSaveActivity : UnlockScreen() {
   override val purpose = "To save a card typed into another app."
 
-  private var cloud = true
+  private var network = true
   /** A card is being saved: no second save meanwhile. */
   private var busy = false
 
@@ -38,7 +38,7 @@ class AutofillCardSaveActivity : UnlockScreen() {
   /** Where the card can go, as buttons: the same card first, a new one, the others. */
   private fun show(answer: Answer, card: TypedCard, caller: Caller) {
     if (answer !is Answer.Ok) return tell(answer.why)
-    cloud = answer.json.getBoolean("cloud")
+    network = answer.json.getBoolean("network")
     val entries = answer.json.getJSONArray("entries").let { all -> (0 until all.length()).map { all.getJSONObject(it) } }
     val label = { entry: JSONObject -> listOf(entry.optString("title"), entry.optString("summary")).filter { it.isNotEmpty() }.joinToString(" · ") }
     val pad = (24 * resources.displayMetrics.density).toInt()
@@ -74,7 +74,7 @@ class AutofillCardSaveActivity : UnlockScreen() {
     val (_, caller) = PswmAutofillService.fieldsOf(intent) ?: return finish()
     thread {
       val answer = Answer.of(ProviderBridge.saveCard(id, caller.origin, caller.packageName, caller.certificate, card.name, card.number, card.expiry, card.code))
-      if (answer is Answer.Ok) UploadWorker.schedule(applicationContext, ProviderBridge.state(this), cloud)
+      if (answer is Answer.Ok) UploadWorker.schedule(applicationContext, ProviderBridge.state(this), network)
       runOnUiThread {
         // The screen closes and work goes on in the other app: say where the card is.
         if (answer is Answer.Ok) tell("Saved in PswManager: ${answer.json.optString("title")}") else tell(answer.why)

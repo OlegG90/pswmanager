@@ -1,5 +1,5 @@
 import type { Question, ServiceAnswer, ServiceFile, Step } from './api'
-import { el } from './dom'
+import { busyButton, el, radioCard } from './dom'
 import { beforeExtension, formatDateTime, formatSize } from './entry-text'
 import { count } from './vault'
 
@@ -51,7 +51,7 @@ export const whyAsked = ({ ours, theirs }: Question) =>
     : 'It was made separately from yours, or has another password.'
 
 /** The answer suggested: replacing the older one, when that can be told. */
-export const suggested = ({ oursIsOlder }: Question): ServiceAnswer | null =>
+const suggested = ({ oursIsOlder }: Question): ServiceAnswer | null =>
   oursIsOlder === null ? null : oursIsOlder ? 'useTheirs' : 'keepOurs'
 
 /** What the three answers to two databases say, by which one is older (null:
@@ -72,6 +72,28 @@ export function answers({ service, oursIsOlder }: Question, here: string, copy: 
     { answer: 'merge', title: 'Merge both', hint: 'All entries of the two go into one database, in every service' },
     ...(oursIsOlder ? [replaceOurs, replaceTheirs] : [replaceTheirs, replaceOurs]),
   ]
+}
+
+/** The answers to two databases to pick from ([answers]), and the button that
+ *  does the one picked with `act` and hands on where that got to. */
+export function decision(question: Question, here: string, copy: string, act: (id: number, answer: ServiceAnswer) => Promise<Step>, done: (next: Answered) => void) {
+  let picked = suggested(question)
+  const go = busyButton('Replace', 'Do what is chosen above',
+    async () => picked && done(await attempt(act(question.id, picked))), () => {}, 'primary')
+  const show = () => {
+    go.textContent = picked === 'merge' ? 'Merge' : 'Replace'
+    go.disabled = !picked
+  }
+  const options = answers(question, here, copy).map(({ answer, title, hint }) => {
+    const { card, radio } = radioCard('service-answer', answer, answer === picked, title, hint)
+    radio.addEventListener('change', () => {
+      picked = answer
+      show()
+    })
+    return card
+  })
+  show()
+  return { options: el('div', { className: 'answers', role: 'radiogroup', ariaLabel: 'What to do with the two' }, ...options), go }
 }
 
 /**

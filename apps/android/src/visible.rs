@@ -47,6 +47,13 @@ fn set(store: &Store, copy: Option<&VisibleCopy>) -> Result<(), String> {
         .map_err(|e| format!("Cannot save the copy's place: {e}"))
 }
 
+/// Whether the visible copy is there and holds what the working copy does.
+pub fn has_everything(app: &AppHandle) -> bool {
+    let Some(copy) = get(&app.state::<Store>()) else { return false };
+    let there = app.state::<Documents<Wry>>().read(&copy.uri).ok().flatten();
+    there.is_some_and(|there| working(app).ok().flatten() == Some(there))
+}
+
 /// Whether `folder` already has a file named `name` (the screen says it will
 /// be kept as `.bak` first).
 #[tauri::command]

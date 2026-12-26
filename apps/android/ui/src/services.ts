@@ -1,6 +1,6 @@
-import type { Question, Service, ServiceAnswer, ServiceStatus } from '../../../../src/api'
-import { busyButton, button, el, enterPresses, errorLine, radioCard } from '../../../../src/dom'
-import { answers, attempt, bothFiles, fileCard, settle, suggested, whyAsked, type Answered, type Questions } from '../../../../src/joining'
+import type { Question, Service, ServiceStatus } from '../../../../src/api'
+import { busyButton, button, el, enterPresses, errorLine } from '../../../../src/dom'
+import { attempt, bothFiles, decision, fileCard, settle, whyAsked, type Answered, type Questions } from '../../../../src/joining'
 import { api } from './api'
 import { app, askSheet, screens, sheet, snack } from './page'
 import { keyFileChooser } from './phone-files'
@@ -13,15 +13,17 @@ import { chooseCopyFolder, chooseFileAgain, clouds, otherKeyScreen, signIn, STOR
 const notNow = (dismiss: () => void) => button('Not now', 'Ask again after the next unlock', dismiss, 'link')
 
 /** The master password or key file of the file there. */
-const askKey = ({ id, service, theirs }: Question) => askSheet<Answered | 'unknown' | null>(null, (answer) => {
+const askKey = (question: Question) => askSheet<Answered | 'unknown' | null>(null, (answer) => {
+  const { service, theirs } = question
   const password = el('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Master password of that file', className: 'field' })
   const error = errorLine()
   error.hideOnInput(password)
   const keyFile = keyFileChooser(error.show)
   const next = busyButton('Continue', 'Open the file with this key', async () => {
-    const step = await attempt(api.giveServiceKey(id, password.value, keyFile.value()))
+    const step = await attempt(api.giveServiceKey(question.id, password.value, keyFile.value()))
     if (step instanceof Error || step.step !== 'key') return answer(step)
-    id = step.question.id
+    // The same question under a new id, also for what is asked after it.
+    question.id = step.question.id
     error.show('This master password or key file does not open it either')
   }, error.show, 'primary')
   enterPresses(next, password)
@@ -51,28 +53,12 @@ const askReplace = (question: Question) => askSheet<Answered | 'key' | null>(nul
 
 /** What to do with the two databases; the older one's replacing is suggested, when that can be told. */
 const askDecision = (question: Question) => askSheet<Answered | null>(null, (answer) => {
-  let picked: ServiceAnswer | null = suggested(question)
-  const go = busyButton('Replace', 'Do what is chosen above',
-    async () => picked && answer(await attempt(api.answerService(question.id, picked))), () => {}, 'primary')
-  const show = () => {
-    go.textContent = picked === 'merge' ? 'Merge' : 'Replace'
-    go.disabled = !picked
-  }
-  const options = answers(question, 'this phone', 'in the app').map(({ answer: value, title, hint }) => {
-    const { card, radio } = radioCard('service-answer', value, value === picked, title, hint)
-    radio.addEventListener('change', () => {
-      picked = value
-      show()
-    })
-    return card
-  })
-  show()
+  const { options, go } = decision(question, 'this phone', 'in the app', api.answerService, answer)
   return [
     el('b', {}, `Another database is in ${question.service}`),
     el('p', {}, whyAsked(question)),
     bothFiles(question, 'this phone'),
-    el('div', { role: 'radiogroup', ariaLabel: 'What to do with the two' }, ...options),
-    go, notNow(() => answer(null)),
+    options, go, notNow(() => answer(null)),
   ]
 })
 

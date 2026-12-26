@@ -30,8 +30,8 @@ import kotlin.concurrent.thread
 class CreatePasskeyActivity : AppCompatActivity() {
   private lateinit var request: CreatePublicKeyCredentialRequest
   private lateinit var caller: Caller
-  /** Every file the database syncs with is in a cloud: the upload waits for a network. */
-  private var cloud = true
+  /** Every file the database syncs with is in a network: the upload waits for a network. */
+  private var network = true
   /** A passkey is being made: no second one meanwhile. */
   private var busy = false
 
@@ -59,7 +59,7 @@ class CreatePasskeyActivity : AppCompatActivity() {
     if (choices.getBoolean("excluded")) {
       return finishCreate(CreatePublicKeyCredentialDomException(InvalidStateError(), "PswManager has a passkey for this site already"))
     }
-    cloud = choices.getBoolean("cloud")
+    network = choices.getBoolean("network")
     val site = choices.getString("site")
     val entries = choices.getJSONArray("entries")
     val pad = (24 * resources.displayMetrics.density).toInt()
@@ -88,7 +88,7 @@ class CreatePasskeyActivity : AppCompatActivity() {
       thread {
         val answer = Answer.of(ProviderBridge.makePasskey(id, request.requestJson, caller.origin, caller.clientDataHash(request.clientDataHash), caller.packageName, caller.certificate))
         // Saved: it goes up even if the app is not running (WorkManager keeps one such upload).
-        if (answer is Answer.Ok) UploadWorker.schedule(applicationContext, ProviderBridge.state(this), cloud)
+        if (answer is Answer.Ok) UploadWorker.schedule(applicationContext, ProviderBridge.state(this), network)
         runOnUiThread { if (answer is Answer.Ok) made(answer.text.orEmpty()) else fail(answer.why) }
       }
     }, { busy = false; cancel() }, ::fail)

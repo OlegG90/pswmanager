@@ -1,6 +1,6 @@
-import { api, modulesOn, type Cloud, type Question, type Service, type ServiceAnswer, type Step } from './api'
-import { busyButton, button, el, enterPresses, errorLine, radioCard } from './dom'
-import { answers, attempt, bothFiles, copyName, fileCard, settle as settleWith, suggested, whyAsked, type Answered, type Questions } from './joining'
+import { api, modulesOn, type Cloud, type Question, type Service, type Step } from './api'
+import { busyButton, button, el, enterPresses, errorLine } from './dom'
+import { attempt, bothFiles, copyName, decision, fileCard, settle as settleWith, whyAsked, type Answered, type Questions } from './joining'
 import { keyFileChoice } from './key-fields'
 import { choose, dialog } from './modal'
 import { signInTo, STORE_CLOUDS } from './sync-setup'
@@ -10,16 +10,18 @@ import { signInTo, STORE_CLOUDS } from './sync-setup'
 // raises. The backend keeps the question and says each next step.
 
 /** The master password or key file of the file there; null for not now. */
-async function askKey({ id, service, theirs }: Question): Promise<Answered | 'unknown' | null> {
+async function askKey(question: Question): Promise<Answered | 'unknown' | null> {
+  const { service, theirs } = question
   const password = el('input', { type: 'password', ariaLabel: 'Master password of that file' })
   const error = errorLine()
   error.hideOnInput(password)
   const keyFile = keyFileChoice(null, error.show)
   const given = await dialog<Answered | 'unknown' | null>(`${theirs.name} in ${service} has another password`, null, (answer) => {
     const next = busyButton('Continue', 'Open the file with this key', async () => {
-      const step = await attempt(api.giveServiceKey(id, password.value, keyFile.value()))
+      const step = await attempt(api.giveServiceKey(question.id, password.value, keyFile.value()))
       if (step instanceof Error || step.step !== 'key') return answer(step)
-      id = step.question.id
+      // The same question under a new id, also for what is asked after it.
+      question.id = step.question.id
       error.show('This master password or key file does not open it either')
     }, error.show, 'primary')
     enterPresses(next, password)
@@ -55,31 +57,9 @@ function askReplace(question: Question): Promise<Answered | 'key' | null> {
 
 /** What to do with the two databases; the older one's replacing is suggested, when that can be told. */
 function askDecision(question: Question): Promise<Answered | null> {
-  let picked: ServiceAnswer | null = suggested(question)
   return dialog<Answered | null>(`Another database is in ${question.service}`, null, (answer) => {
-    const go = busyButton('Replace', 'Do what is chosen above',
-      async () => picked && answer(await attempt(api.answerService(question.id, picked))), () => {}, 'primary')
-    const show = () => {
-      go.textContent = picked === 'merge' ? 'Merge' : 'Replace'
-      go.disabled = !picked
-    }
-    const options = answers(question, 'this PC', `on this PC: ${copyName(question)}`).map(({ answer: value, title, hint }) => {
-      const { card, radio } = radioCard('service-answer', value, value === picked, title, hint)
-      radio.addEventListener('change', () => {
-        picked = value
-        show()
-      })
-      return card
-    })
-    show()
-    return {
-      body: [
-        el('p', {}, whyAsked(question)),
-        bothFiles(question, 'this PC'),
-        el('div', { className: 'answers', role: 'radiogroup', ariaLabel: 'What to do with the two' }, ...options),
-      ],
-      buttons: [go],
-    }
+    const { options, go } = decision(question, 'this PC', `on this PC: ${copyName(question)}`, api.answerService, answer)
+    return { body: [el('p', {}, whyAsked(question)), bothFiles(question, 'this PC'), options], buttons: [go] }
   }, 'Not now', 'form titled')
 }
 

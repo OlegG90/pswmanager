@@ -184,13 +184,14 @@ pub fn delete_leftover(app: AppHandle) -> Result<(), String> {
     sync::alone(&app, || app.state::<Asking>().delete(&app.state()))
 }
 
-/// One step of a joining, while no sync runs. Once the database joined, the
-/// sync that sends it runs, and the database may take the key given.
+/// One step of a joining, while no sync runs. Once the database moved with it,
+/// the window shows it again, the sync that sends it runs, and the database
+/// may take the key given.
 fn step(app: &AppHandle, take: impl FnOnce(&Asking, &Store, &Session) -> Result<Step, String>) -> Result<Step, String> {
     let (asking, store, session) = (app.state::<Asking>(), app.state::<Store>(), app.state::<Session>());
-    let step = sync::alone(app, || take(&asking, &store, &session))?;
-    if !matches!(step, Step::Joined { .. }) {
-        return Ok(step);
+    let (step, moved) = sync::alone(app, || Ok(services::step_and_moved(&store, || take(&asking, &store, &session))))?;
+    if !moved {
+        return step;
     }
     app.state::<Services>().look_again(&store);
     // The other database may be the open one now, or merged into it.
@@ -198,7 +199,7 @@ fn step(app: &AppHandle, take: impl FnOnce(&Asking, &Store, &Session) -> Result<
     // The key follows the newer change with the sync's merge, waited for so
     // that the window finds it done.
     if asking.key_waits() { sync::sync_and_wait(app) } else { sync::request(app) }
-    Ok(step)
+    step
 }
 
 #[tauri::command(async)]

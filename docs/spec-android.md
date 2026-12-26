@@ -601,7 +601,7 @@ The database syncs with every connected service. The rules, the questions and th
   something change (a service connected before the person agreed), the app asks at the unlock: **Start** or **Later**.
 - *Use another database…* signs out of every service and deletes the working copy with the copies kept beside it. It is
   refused while the database has changes that one of its files lacks (whether or not *Sync this database* is on), or
-  while it has no file outside the app.
+  has no file outside the app, unless the visible copy holds everything.
 
 ## State
 
@@ -655,10 +655,10 @@ from them (a `Module` carrying its label and hint — the single source, no copy
 the first run and the Sync tab leave out a store turned off (their longer texts, naming the app's folder
 in each store, are the phone's own); and a per-device `disabledModules` setting, switched in *Settings → Modules* (the cloud
 stores and the autofill categories), turns a module off. A folder and a document cannot be turned off,
-nor a store the database syncs with (the core refuses the setting). Disabled means absent: a store that is off is not offered
+nor a connected store (the core refuses the setting). Disabled means absent: a store that is off is not offered
 in the first run or the Sync tab, and the backend refuses it before any sign-in; a file whose importer
 is off, or an export to a format that is off, is refused with that said; nothing new links to a store that is off, and a
-database synced there pauses, local-only, until the store is turned back on or syncing stops, its
+database synced there pauses, local-only, until the store is turned back on or disconnected, its
 status saying the store is turned off and that changes wait here (never "Synced"); the router reads the
 fillers' toggles again at each unlock, whether the database is unlocked in the app or from the autofill
 service, and as soon as a switch changes. The `CardFiller` pilot (Phase 3) is the `card`

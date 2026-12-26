@@ -313,7 +313,7 @@ pub extern "system" fn Java_io_github_olegg90_pswmanager_ProviderBridge_sign<'lo
 
 /// Where a new passkey for a creation request (WebAuthn's `requestJson`) can
 /// go ([Offer::PasskeyChoices]): `{site, excluded, entries: [{id, title,
-/// username}], cloud}`; `failed` and why while locked or for a request
+/// username}], network}`; `failed` and why while locked or for a request
 /// without a site.
 #[no_mangle]
 pub extern "system" fn Java_io_github_olegg90_pswmanager_ProviderBridge_newPasskeyChoices<'local>(
@@ -325,8 +325,8 @@ pub extern "system" fn Java_io_github_olegg90_pswmanager_ProviderBridge_newPassk
     native(&mut env, std::ptr::null_mut(), |env| {
         reply(env, "PswManager could not read the request", |env| {
             let request = optional_text(env, &request)?.ok_or("No request")?;
-            let cloud = needs_network(env, &state)?;
-            Ok(autofill().offer(Offer::PasskeyChoices { request: &request, cloud }))
+            let network = needs_network(env, &state)?;
+            Ok(autofill().offer(Offer::PasskeyChoices { request: &request, network }))
         })
     })
 }
@@ -464,7 +464,7 @@ pub extern "system" fn Java_io_github_olegg90_pswmanager_ProviderBridge_card<'lo
 }
 
 /// Where a card typed into a form can go (`{entries: [{id, title, summary,
-/// same}], cloud}`, [Offer::CardChoices]): the card with the same `number`
+/// same}], network}`, [Offer::CardChoices]): the card with the same `number`
 /// first; `failed` and why while locked or with cards turned off.
 #[no_mangle]
 pub extern "system" fn Java_io_github_olegg90_pswmanager_ProviderBridge_cardChoices<'local>(
@@ -480,8 +480,8 @@ pub extern "system" fn Java_io_github_olegg90_pswmanager_ProviderBridge_cardChoi
         reply(env, "PswManager could not read the request", |env| {
             let number = Zeroizing::new(optional_text(env, &number)?.unwrap_or_default());
             let asking = asking(env, &origin, None, &package, &certificate)?;
-            let cloud = needs_network(env, &state)?;
-            Ok(autofill().offer(Offer::CardChoices { asking: &asking, number: &number, cloud }))
+            let network = needs_network(env, &state)?;
+            Ok(autofill().offer(Offer::CardChoices { asking: &asking, number: &number, network }))
         })
     })
 }
@@ -515,7 +515,7 @@ pub extern "system" fn Java_io_github_olegg90_pswmanager_ProviderBridge_saveCard
 }
 
 /// The entries a login an app offers to save can update
-/// (`{entries: [{id, title, username}], cloud}`), or `failed` and why.
+/// (`{entries: [{id, title, username}], network}`), or `failed` and why.
 #[no_mangle]
 pub extern "system" fn Java_io_github_olegg90_pswmanager_ProviderBridge_loginChoices<'local>(
     mut env: EnvUnowned<'local>,
@@ -528,8 +528,8 @@ pub extern "system" fn Java_io_github_olegg90_pswmanager_ProviderBridge_loginCho
     native(&mut env, std::ptr::null_mut(), |env| {
         reply(env, "PswManager could not read the request", |env| {
             let asking = asking(env, &origin, None, &package, &certificate)?;
-            let cloud = needs_network(env, &state)?;
-            Ok(autofill().offer(Offer::LoginChoices { asking: &asking, cloud }))
+            let network = needs_network(env, &state)?;
+            Ok(autofill().offer(Offer::LoginChoices { asking: &asking, network }))
         })
     })
 }

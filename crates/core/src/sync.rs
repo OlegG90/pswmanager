@@ -72,7 +72,7 @@ pub(crate) fn cannot_open(why: impl std::fmt::Display) -> SyncError {
 /// Why nothing new links to the store `location` lives in, and no sync runs
 /// through it: the store is turned off in Settings › Modules, so it is
 /// absent (#412). A database already synced there pauses, local-only, until
-/// the store is turned back on or syncing stops.
+/// the store is turned back on or it is disconnected.
 fn store_off(store: &Store, location: &Location) -> Option<String> {
     turned_off(store, location.kind(), location.name())
 }

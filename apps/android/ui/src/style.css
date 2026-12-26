@@ -1178,7 +1178,7 @@ button.fingerprint[hidden] {
   display: none;
 }
 
-/* A button of its own, the width of the screen (the store's Stop syncing). */
+/* A button of its own, the width of the screen (Connect a service…, say). */
 button.wide {
   display: block;
   width: 100%;

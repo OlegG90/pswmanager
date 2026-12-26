@@ -272,7 +272,7 @@ pub fn adopt(app: &AppHandle, location: Location) -> Result<Status, String> {
 async fn forget_database(app: AppHandle) -> Result<Status, String> {
     off_main(move || {
         let (store, session) = (app.state::<Store>(), app.state::<Session>());
-        if store.read(|s| s.current().is_some_and(sync::is_only_here)) {
+        if store.read(|s| s.current().is_some_and(sync::is_only_here)) && !crate::visible::has_everything(&app) {
             return Err("This phone has changes that a file of this database lacks. Unlock it first, then sync it, disconnect the service that lacks them, or keep a copy on this phone (Settings → Sync)".into());
         }
         session.set(None);

@@ -139,7 +139,7 @@ impl Syncs {
     /// Runs `change` to where the database syncs while no sync runs (refused
     /// while one does); a sync asked for meanwhile is started after it with
     /// `sync_after`, with the change.
-    pub fn while_not_syncing<T>(&self, change: impl FnOnce() -> Result<T, String>, sync_after: impl FnOnce()) -> Result<T, String> {
+    fn while_not_syncing<T>(&self, change: impl FnOnce() -> Result<T, String>, sync_after: impl FnOnce()) -> Result<T, String> {
         if !self.begin() {
             return Err(SYNC_RUNNING.into());
         }
@@ -188,7 +188,9 @@ impl Syncs {
     pub fn once(&self, services: &Services, store: &Store, session: &Session, write_copy: impl FnOnce() -> Option<String>) -> (Option<Report>, bool) {
         let pass = if session.is_unlocked() { services.sync(store, session) } else { services.upload(store) };
         let copy_problem = write_copy();
-        if pass.services().is_empty() && copy_problem.is_none() {
+        // A problem with the copy that is over is told once more, as gone.
+        let copy_told = self.last().is_some_and(|last| last.copy_problem.is_some());
+        if pass.services().is_empty() && copy_problem.is_none() && !copy_told {
             self.ended();
             return (None, true);
         }
@@ -219,7 +221,7 @@ impl Syncs {
         self.last.lock().unwrap().clone()
     }
 
-    /// Forgets the last sync's report (syncing with the store stopped).
+    /// Forgets the last sync's report (where the database syncs changed).
     pub fn forget(&self) {
         *self.last.lock().unwrap() = None;
     }
@@ -389,6 +391,10 @@ mod tests {
         // Its copy is written all the same.
         let (report, _) = syncs.once(&Services::default(), &store, &Session::default(), || Some("No folder".into()));
         assert_eq!(report.map(|r| (r.text, r.problem)), Some(("No folder".into(), true)));
+        // Written again, the problem goes from the screen.
+        let again = || syncs.once(&Services::default(), &store, &Session::default(), || None).0;
+        assert_eq!(again().map(|r| (r.text, r.problem, r.copy_problem)), Some((String::new(), false, None)));
+        assert_eq!(again(), None);
     }
 
     #[test]

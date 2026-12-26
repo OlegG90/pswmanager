@@ -17,7 +17,8 @@ use std::sync::Mutex;
 
 /// What the last sync did in a service.
 struct Seen {
-    service: Service,
+    /// `None` for the document that is the database's own.
+    service: Option<Service>,
     result: Result<Outcome, SyncError>,
     at: DateTime<Local>,
     /// Since when it is offline, while it is.
@@ -116,16 +117,17 @@ impl Services {
         self.note(&pass);
         for location in joined {
             if !pass.services().iter().any(|s| s.location == location) {
-                let last = location.service().and_then(|service| self.last_error(&service)).unwrap_or(Ok(Outcome::UpToDate));
+                let last = self.last_error(location.service()).unwrap_or(Ok(Outcome::UpToDate));
                 pass.then(Pass::of(location, last));
             }
         }
         pass
     }
 
-    /// Why the last sync with `service` failed, if it did.
-    fn last_error(&self, service: &Service) -> Option<Result<Outcome, SyncError>> {
-        self.seen.lock().unwrap().iter().find(|s| s.service == *service && s.result.is_err()).map(|s| s.result.clone())
+    /// Why the last sync with `service` failed, if it did (`None`: with the
+    /// document that is the database's own).
+    fn last_error(&self, service: Option<Service>) -> Option<Result<Outcome, SyncError>> {
+        self.seen.lock().unwrap().iter().find(|s| s.service == service && s.result.is_err()).map(|s| s.result.clone())
     }
 
     /// Joins the database with the services `missing`, all at once: what keeps
@@ -164,7 +166,7 @@ impl Services {
     /// The services `missing` while the database is locked: as they were, or
     /// waiting for the unlock.
     fn unmet(&self, missing: Vec<Service>) -> Vec<(Service, Option<Result<Outcome, SyncError>>)> {
-        missing.into_iter().map(|service| (service.clone(), Some(self.last_error(&service).unwrap_or(Ok(Outcome::WaitingForUnlock))))).collect()
+        missing.into_iter().map(|service| (service.clone(), Some(self.last_error(Some(service)).unwrap_or(Ok(Outcome::WaitingForUnlock))))).collect()
     }
 
     fn note(&self, pass: &Pass) {
@@ -172,7 +174,7 @@ impl Services {
         let offline = |result: &Result<Outcome, SyncError>| matches!(result, Err(SyncError::Offline(_)));
         let mut seen = self.seen.lock().unwrap();
         for one in pass.services() {
-            let Some(service) = one.location.service() else { continue };
+            let service = one.location.service();
             let before = seen.iter().position(|s| s.service == service).map(|at| seen.remove(at));
             let since = before.filter(|b| offline(&b.result) && offline(&one.result)).map_or(now, |b| b.since);
             seen.push(Seen { service, result: one.result.clone(), at: now, since });
@@ -209,7 +211,7 @@ impl Services {
             // Nothing goes anywhere new before the person agreed, nor to the
             // folder the database's own file is in.
             let joinable = known.as_ref().is_some_and(|d| !d.sync_off && (d.file_in(&service).is_some() || started && !d.lives_in(&service)));
-            let last = seen.iter().find(|s| s.service == service);
+            let last = seen.iter().find(|s| s.service.as_ref() == Some(&service));
             let (text, standing, needs) = match &known {
                 None => (String::new(), Standing::Waiting, None),
                 Some(known) if known.sync_off => ("This database is kept out of it".into(), Standing::Waiting, None),
@@ -615,6 +617,18 @@ impl<F> Asking<F> {
     }
 }
 
+/// Takes one step of a joining, and says whether the database moved with it: it
+/// joined a service, or took in a file there. That may have happened before
+/// the step asked something further or failed, so the app then shows the
+/// database again and syncs whatever the step gave.
+pub fn step_and_moved(store: &Store, take: impl FnOnce() -> Result<Step, String>) -> (Result<Step, String>, bool) {
+    let files = || store.read(|s| s.current().map(|d| d.remotes().to_vec()));
+    let before = files();
+    let step = take();
+    let moved = matches!(step, Ok(Step::Joined { .. })) || files() != before;
+    (step, moved)
+}
+
 impl State {
     /// The connected services `known` has no file in, whether or not it may
     /// join them yet: none while its sync is off, another database has its
@@ -939,6 +953,36 @@ mod tests {
         assert_eq!(said(vec![document(Ok(Outcome::Uploaded)), cloud(offline())]), "Offline");
         assert_eq!(said(vec![document(Err(SyncError::SignIn("Choose the file again".into()))), cloud(Ok(Outcome::Uploaded))]), "Choose the file again");
         assert_eq!(said(vec![document(Err(SyncError::OtherKey))]), "phone.kdbx has another password");
+    }
+
+    #[test]
+    fn a_step_that_asks_further_says_the_database_moved_already() {
+        let app = connected();
+        fs::copy(app.working(), app.there()).unwrap();
+        Vault::create(&app.nas.join("old.kdbx"), "Old", Some("test"), None).unwrap();
+        let (store, session) = (&app.device.store, &app.device.session);
+        let file = join::choices(store, session, &app.nas()).unwrap().into_iter().find(|f| f.name == "old.kdbx").unwrap();
+        // The file of its own name is joined, then the one chosen asks.
+        let (step, moved) = step_and_moved(store, || app.asking.choose(store, session, &app.nas(), file));
+        assert!(matches!(step, Ok(Step::Database { .. })) && moved);
+        let (step, moved) = step_and_moved(store, || app.asking.ask(store, session, &app.nas()));
+        assert!(matches!(step, Ok(Step::Joined { .. })) && moved);
+        let (step, moved) = step_and_moved(store, || app.asking.answer(store, session, 0, Answer::Merge));
+        assert!(step.is_err() && !moved);
+    }
+
+    #[test]
+    fn an_upload_still_says_what_the_last_sync_with_the_own_document_met() {
+        let app = app();
+        let document = Location::Document { uri: "content://1".into(), name: "phone.kdbx".into() };
+        let hash = crate::dbfile::hash_hex(&fs::read(app.working()).unwrap());
+        app.device
+            .store
+            .update(|s| s.current_mut().unwrap().set_own_file(crate::store::Remote { location: document.clone(), revision: None, synced: Some(hash.clone()) }))
+            .unwrap();
+        app.services.note(&Pass::of(document, Err(SyncError::OtherKey)));
+        // It has every change, so nothing asks it: it is still on another key.
+        assert_eq!(app.services.upload(&app.device.store).own_file(), Some(&Err(SyncError::OtherKey)));
     }
 
     struct ServiceSyncOf(Location, Result<Outcome, SyncError>);

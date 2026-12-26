@@ -12,7 +12,7 @@ use pswm_core::remote::{CloudFile, Service};
 use pswm_core::services::{self, Going, Services, Step};
 use pswm_core::session::Session;
 use pswm_core::store::Store;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use zeroize::Zeroizing;
 
 /// The question the person is answering; the phone names a key file by its document.
@@ -125,19 +125,22 @@ pub async fn delete_leftover(app: AppHandle) -> Result<(), String> {
     .await
 }
 
-/// One step of a joining, while no sync runs. Once the database joined, the
-/// sync that sends it runs, and the database may take the key given.
+/// One step of a joining, while no sync runs. Once the database moved with it,
+/// the page reads it again, the sync that sends it runs, and the database may
+/// take the key given.
 async fn step(app: AppHandle, take: impl FnOnce(&AppHandle, &Asking, &Store, &Session) -> Result<Step, String> + Send + 'static) -> Result<Step, String> {
     off_main(move || {
         let (asking, store, session) = (app.state::<Asking>(), app.state::<Store>(), app.state::<Session>());
-        let step = alone(&app, || take(&app, &asking, &store, &session))?;
-        if matches!(step, Step::Joined { .. }) {
+        let (step, moved) = alone(&app, || Ok(services::step_and_moved(&store, || take(&app, &asking, &store, &session))))?;
+        if moved {
+            // The other database may be the open one now, or merged into it.
+            let _ = app.emit("database-changed", ());
             app.state::<Services>().look_again(&store);
             // The key follows the newer change with the sync's merge, waited
             // for so that the page finds it done.
             if asking.key_waits() { sync_and_wait(&app) } else { start(app.clone()) }
         }
-        Ok(step)
+        step
     })
     .await
 }
