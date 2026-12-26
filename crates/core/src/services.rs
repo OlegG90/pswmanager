@@ -403,7 +403,7 @@ pub struct FileSide {
     name: String,
     size: usize,
     entries: Option<usize>,
-    /// RFC 3339; `None` when it is not known.
+    /// RFC 3339, as [Side::changed]; `None` when it is not known.
     changed: Option<String>,
 }
 

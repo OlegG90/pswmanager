@@ -82,7 +82,7 @@ export interface ServiceFile {
   size: number
   /** Null for a file that is not open. */
   entries: number | null
-  /** RFC 3339; null when it is not known. */
+  /** RFC 3339: of its newest change, or while it is not open its date in the service; null when not known. */
   changed: string | null
 }
 

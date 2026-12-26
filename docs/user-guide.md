@@ -248,6 +248,8 @@ reach, the others still have your changes.
   is kept beside your database as `….replaced-….kdbx`; delete it yourself when you no longer need it. *Not now* leaves that
   service waiting; **Decide…** in *Settings → Sync* asks again.
 - **Your database has another file name there**: **Choose another file…** beside the service joins the two.
+- **Two files have the same name there** (Google Drive allows it): syncing with that service stops, and neither file is
+  touched. Rename or delete the one you don't need in the service itself; syncing then goes on.
 - **When it syncs**: when you unlock, about 10 seconds after a change, when you hide the window, when you
   lock or quit, every 5 minutes while unlocked (*Check for remote changes* in *Settings → Sync*), and when
   you press **Sync now** (in the window or the tray menu).

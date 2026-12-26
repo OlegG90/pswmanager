@@ -1,6 +1,6 @@
 import type { Question, Service, ServiceStatus } from '../../../../src/api'
 import { busyButton, button, el, enterPresses, errorLine } from '../../../../src/dom'
-import { attempt, bothFiles, decision, fileCard, settle, whyAsked, type Answered, type Questions } from '../../../../src/joining'
+import { attempt, bothFiles, decision, settle, whyAsked, type Answered, type Questions } from '../../../../src/joining'
 import { api } from './api'
 import { app, askSheet, screens, sheet, snack } from './page'
 import { keyFileChooser } from './phone-files'
@@ -38,11 +38,11 @@ const askKey = (question: Question) => askSheet<Answered | 'unknown' | null>(nul
 
 /** A file whose key nobody knows can only be replaced. */
 const askReplace = (question: Question) => askSheet<Answered | 'key' | null>(null, (answer) => {
-  const { service, ours, theirs } = question
+  const { service } = question
   return [
     el('b', {}, `The file in ${service} cannot be opened`),
     el('p', {}, 'Without its password it cannot be merged or used here. You can only replace it.'),
-    el('div', { className: 'file-cards' }, fileCard('On this phone', ours, false, true), fileCard(`In ${service}`, theirs, false, false)),
+    bothFiles(question, 'this phone'),
     el('p', { className: 'muted' }, `A copy of the file from ${service} stays in the app.`),
     button('Enter key…', 'Enter its master password or key file', () => answer('key'), 'primary'),
     busyButton(`Replace the file in ${service}`, 'This database goes there instead',

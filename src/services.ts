@@ -1,6 +1,6 @@
 import { api, modulesOn, type Cloud, type Question, type Service, type Step } from './api'
 import { busyButton, button, el, enterPresses, errorLine } from './dom'
-import { attempt, bothFiles, copyName, decision, fileCard, settle as settleWith, whyAsked, type Answered, type Questions } from './joining'
+import { attempt, bothFiles, copyName, decision, settle as settleWith, whyAsked, type Answered, type Questions } from './joining'
 import { keyFileChoice } from './key-fields'
 import { choose, dialog } from './modal'
 import { signInTo, STORE_CLOUDS } from './sync-setup'
@@ -40,11 +40,11 @@ async function askKey(question: Question): Promise<Answered | 'unknown' | null> 
 
 /** A file whose key nobody knows can only be replaced. */
 function askReplace(question: Question): Promise<Answered | 'key' | null> {
-  const { service, ours, theirs } = question
+  const { service } = question
   return dialog<Answered | 'key' | null>(`The file in ${service} cannot be opened`, null, (answer) => ({
     body: [
       el('p', {}, 'Without its password it cannot be merged or used here. You can only replace it.'),
-      el('div', { className: 'file-cards' }, fileCard('On this PC', ours, false, true), fileCard(`In ${service}`, theirs, false, false)),
+      bothFiles(question, 'this PC'),
       el('p', { className: 'muted' }, `A copy of the file from ${service} stays on this PC: ${copyName(question)}`),
     ],
     buttons: [

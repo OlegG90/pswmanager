@@ -123,6 +123,9 @@ pub(crate) fn sync(file: &FileStore, remote: &dyn Remote, store: &Store, session
     if !session.is_unlocked() && waiting().lock().unwrap().contains(&dataset) {
         return Ok(Outcome::WaitingForUnlock);
     }
+    // SyncKit looks for a second file of the name only when it reads the file,
+    // which it does not while that one stays unchanged.
+    file.only_one()?;
     let mut taken = None;
     for _ in 0..ATTEMPTS {
         let hooks = Hooks::new(working, &remote_bak, session);

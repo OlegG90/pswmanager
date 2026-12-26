@@ -30,19 +30,25 @@ export interface Questions {
 export const copyName = (question: Question) =>
   `${question.ours.name.slice(0, beforeExtension(question.ours.name))}.replaced-<date>-<time>.kdbx`
 
+/** When a file was changed. One that is not open has only its date in the service, which is when it was put there. */
+export function dateText({ changed, entries }: ServiceFile): string {
+  if (!changed) return entries === null ? 'Date not known: it may be newer' : 'Date not known'
+  return `${entries === null ? 'File dated' : 'Changed'} ${formatDateTime(changed)}`
+}
+
 /** One of the two files, in a card. */
-export function fileCard(where: string, file: ServiceFile, newer: boolean, known: boolean): HTMLElement {
+function fileCard(where: string, file: ServiceFile, newer: boolean): HTMLElement {
   return el('div', { className: 'file-card' },
     el('b', {}, where), el('span', {}, file.name),
     el('span', { className: 'hint' }, file.entries === null ? formatSize(file.size) : count(file.entries)),
-    el('span', { className: 'hint' }, file.changed ? `Changed ${formatDateTime(file.changed)}` : known ? 'Date not known' : 'Date not known: it may be newer'),
+    el('span', { className: 'hint' }, dateText(file)),
     ...(newer ? [el('span', { className: 'tag' }, 'Newer')] : []))
 }
 
 /** The two databases of a question, side by side; `here` is "this PC" or "this phone". */
 export const bothFiles = ({ service, ours, theirs, oursIsOlder }: Question, here: string) =>
   el('div', { className: 'file-cards' },
-    fileCard(`On ${here}`, ours, oursIsOlder === false, true), fileCard(`In ${service}`, theirs, oursIsOlder === true, true))
+    fileCard(`On ${here}`, ours, oursIsOlder === false), fileCard(`In ${service}`, theirs, oursIsOlder === true))
 
 /** Why the two are asked about. */
 export const whyAsked = ({ ours, theirs }: Question) =>

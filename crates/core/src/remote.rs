@@ -51,6 +51,17 @@ pub struct FileStore {
     pub error: fn(StoreError) -> RemoteError,
 }
 
+impl FileStore {
+    /// Fails when several files go by the name, as Google Drive allows: the
+    /// store reaches only one of them, and another may hold what it lacks.
+    pub fn only_one(&self) -> Result<(), RemoteError> {
+        if self.store.several(&self.path).map_err(self.error)? {
+            return Err(RemoteError::Failed(format!("{} holds several files named {}: rename or delete all but one", self.store.label(), self.path)));
+        }
+        Ok(())
+    }
+}
+
 /// Which store a database is synced with, as the state file keeps it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]

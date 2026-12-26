@@ -1116,7 +1116,7 @@ question a row asks is answered, nothing is written to that service; the others 
 | the same database, on the same key | merged, without asking |
 | a file on another key | its key is asked for once. If it is the same database, it is merged and the newer key stays (*Changing the master password or key file → With sync*); if not, the next row |
 | another database | asked: **merge both**, or **replace the older one** |
-| two files of that name (Google Drive allows it) | the service stops with both listed, until one is renamed or deleted there |
+| two files of that name (Google Drive allows it) | the service stops with both listed, until one is renamed or deleted there. When a second one appears after the database joined, the service stops too and names the file: nothing is taken from or written to either |
 
 - **The same database** means the same root group UUID: renaming the file or changing its key keeps it, and two
   databases made apart differ in it even under one name. When two databases are merged, the result records the
@@ -1144,8 +1144,9 @@ question a row asks is answered, nothing is written to that service; the others 
 - **A file that waits for an answer** is not downloaded again while it stays as it was. *Sync now* and an unlock read it
   again.
 - **Which one is older:** once both are open, by their newest change. While the other file cannot be opened, by
-  its date in the service, when the service gives one (SyncKit's listings do not yet); with neither, the app says
-  that it cannot tell and suggests nothing. The person always sees both files and can choose the other way.
+  its date in the service, when the service gives one (*File dated …*: it is when the file was put there, not when an
+  entry was changed); with neither, the app says that it cannot tell and suggests nothing. The person always sees
+  both files and can choose the other way.
 - **Choose another file…** (on a service's row) joins with a file of another name: one on another key is always
   asked about (*merge both* or *replace the older one*); one on the same key goes by the table. A file that is
   another listed database's is not offered. When the service has a file of the sync name as well, that one is
