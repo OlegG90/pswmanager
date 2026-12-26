@@ -700,8 +700,8 @@ pub(crate) fn parse(bytes: &[u8], key: DatabaseKey) -> Result<Database, Database
 /// one half-synced. In KDBX 4 the key and the data are checked before, and
 /// bad padding is damage.
 fn wrong_key_told(bytes: &[u8], e: DatabaseOpenError) -> DatabaseOpenError {
-    let data = crate::encryption::unchecked_data_start(bytes).and_then(|start| bytes.len().checked_sub(start));
-    let whole = data.is_some_and(|length| length > 0 && length % 16 == 0);
+    let data = crate::encryption::unchecked_data_start(bytes).and_then(|start| bytes.get(start..));
+    let whole = data.is_some_and(|data| !data.is_empty() && data.len() % 16 == 0);
     match e {
         DatabaseOpenError::Cryptography(CryptographyError::InvalidPadding(_)) if whole => DatabaseKeyError::IncorrectKey.into(),
         other => other,
