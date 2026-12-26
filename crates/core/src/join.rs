@@ -8,7 +8,7 @@
 //! ([crate::sync_all]) sends it to the services. The callers run these where
 //! no sync runs meanwhile ([crate::syncs]).
 
-use crate::dbfile::{hash_hex, same_file, OpenError, Snapshot};
+use crate::dbfile::{self, hash_hex, same_file, OpenError, Snapshot};
 use crate::edit::newest_change;
 use crate::encryption::check_header;
 use crate::identity::Identity;
@@ -339,7 +339,7 @@ fn remember_given(session: &Session, met: &Met) -> Result<(), SyncError> {
 /// The file `raw` opened with the key the person gave; `None` when it does not open it.
 fn open_given(raw: &[u8], key: DatabaseKey) -> Result<Option<(Database, DatabaseKey)>, SyncError> {
     check_header(raw).map_err(|e| cannot_open(OpenError::from(e)))?;
-    match Database::parse(raw, key.clone()) {
+    match dbfile::parse(raw, key.clone()) {
         Ok(db) => Ok(Some((db, key))),
         Err(keepass::error::DatabaseOpenError::Key(_)) => Ok(None),
         Err(e) => Err(cannot_open(e)),
@@ -701,6 +701,22 @@ mod tests {
         s.assert_settled();
         assert!(s.has("Added there") && s.device.uses_key("theirs"), "the newer key stays");
         assert_eq!(s.device.password_here("Mail"), "changed here");
+    }
+
+    #[test]
+    fn a_kdbx_3_file_on_another_key_asks_for_it_until_it_is_right() {
+        let s = two();
+        let root = s.device.session.read(|v| v.identity().to_ids()[0].parse().unwrap()).unwrap();
+        let theirs = dbfile::tests::kdbx31(root, "theirs");
+        fs::write(s.file(), &theirs).unwrap();
+        let mut met = other_key(s.join().unwrap());
+        for n in 0..8 {
+            met = other_key(s.with_key(met, DatabaseKey::new().with_password(&format!("a guess {n}"))));
+        }
+        assert_eq!(fs::read(s.file()).unwrap(), theirs, "nothing goes there before");
+        joined(s.with_key(met, new_key()));
+        s.assert_settled();
+        assert!(s.has("In the 3.1 file") && s.has("Mail"));
     }
 
     #[test]

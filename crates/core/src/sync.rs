@@ -306,7 +306,7 @@ pub fn take_remote_with_key(store: &Store, working: &Path, key: &keepass::Databa
             continue;
         }
         // Another database there is never taken for this one: it is asked about once this is unlocked.
-        if !keepass::Database::parse(&file.0, key.clone()).is_ok_and(|db| known.is_same(&Identity::of(&db))) {
+        if !crate::dbfile::parse(&file.0, key.clone()).is_ok_and(|db| known.is_same(&Identity::of(&db))) {
             continue;
         }
         // One that has every change made here is taken before one that lacks some.
@@ -1010,6 +1010,28 @@ pub(crate) mod tests {
         assert!(!has_pending(&s.store), "in step with the remote file");
         // A wrong one stays wrong.
         assert_eq!(Vault::open_current(&s.store, &working, DatabaseKey::new().with_password("other")).err().unwrap(), crate::dbfile::OpenError::WrongKey);
+    }
+
+    #[test]
+    fn a_damaged_kdbx_3_file_is_not_written_over_there_or_here() {
+        use crate::dbfile::tests::{damaged, kdbx31};
+        let s = setup();
+        let broken = damaged(kdbx31(uuid::Uuid::from_u128(1), "test"));
+        fs::write(&s.remote.path, &broken).unwrap();
+        s.edit_here("Mail", "from the PC");
+        assert_eq!(s.sync(), Err(SyncError::OtherKey));
+        assert_eq!(s.sync(), Err(SyncError::OtherKey));
+        assert_eq!(fs::read(&s.remote.path).unwrap(), broken);
+
+        // Damaged here, it looks like one on an old key: unlocking does not
+        // put the remote file, changed since and on this key, in its place.
+        let s = setup();
+        s.session.set(None);
+        s.elsewhere(|db| db.root_mut().add_entry().set_unprotected(fields::TITLE, "Added on the phone"));
+        let working = s.store.read(|st| st.current.clone()).unwrap();
+        fs::write(&working, &broken).unwrap();
+        assert!(Vault::open_current(&s.store, &working, key()).is_err());
+        assert_eq!(fs::read(&working).unwrap(), broken);
     }
 
     #[test]
