@@ -79,9 +79,10 @@ pub enum Answer {
 pub struct Side {
     pub name: String,
     pub size: usize,
-    /// How many entries it has and when it was last changed; `None` for a
-    /// file that is not opened.
+    /// How many entries it has; `None` for a file that is not opened.
     pub entries: Option<usize>,
+    /// When anything in it was last changed. For a file that is not opened, its
+    /// date in the service, when the service gives one.
     pub changed: Option<NaiveDateTime>,
 }
 
@@ -297,7 +298,11 @@ fn weigh(store: &Store, session: &Session, known: &Known, mut met: Met, given: O
             Err(e) => return Err(cannot_open(e)),
         },
     };
-    let Some((theirs, key)) = opened else { return Ok(Meeting::OtherKey(Box::new(met))) };
+    let Some((theirs, key)) = opened else {
+        // Another wrong key does not ask for the date again.
+        met.theirs.changed = met.theirs.changed.or_else(|| dated(&met.location));
+        return Ok(Meeting::OtherKey(Box::new(met)));
+    };
     (met.theirs.entries, met.theirs.changed) = (Some(theirs.iter_all_entries().count()), newest_change(&theirs));
     let same_key = session.read(|v| v.uses_key(&key)).map_err(failed)?.map_err(failed)?;
     met.key = Some(key);
@@ -311,6 +316,15 @@ fn weigh(store: &Store, session: &Session, known: &Known, mut met: Met, given: O
         link(store, known, &met.location)?;
     }
     Ok(Meeting::Joined(finish(store, session, met, None)))
+}
+
+/// When the file at `location` was last written, as its service says: all there
+/// is to go by for one that does not open. Only shown to the person, so not
+/// knowing it is no failure.
+fn dated(location: &Location) -> Option<NaiveDateTime> {
+    let file = location.open().file_store().ok()?;
+    let since = file.store.modified(&file.path).ok()??.duration_since(std::time::UNIX_EPOCH).ok()?;
+    chrono::DateTime::from_timestamp(since.as_secs().try_into().ok()?, 0).map(|at| at.naive_utc())
 }
 
 /// Keeps the key the person gave for the file met, a copy of this very
@@ -412,14 +426,11 @@ pub fn delete(store: &Store, leftover: &Leftover) -> Result<(), SyncError> {
         if !sent {
             return Err(failed(format!("{name} is kept until the database is synced there")));
         }
-        // SYNCKIT-CANDIDATE: a conditional delete that checks every file it
-        // removes. Google Drive's checks one of the files of a name and removes
-        // them all (synckit#88), so of two that share it none is deleted.
-        if service.list()?.iter().filter(|f| f.name == name).count() != 1 {
-            return Err(changed());
-        }
     }
     let file = leftover.location.open().file_store()?;
+    // The conditional delete leaves both of two such files alone, but would say
+    // that the file changed.
+    file.only_one()?;
     let when = synckit::Precondition::IfMatch(crate::remote::revision_of(&leftover.revision));
     file.store.delete(&file.path, when).map_err(|e| match (file.error)(e) {
         RemoteError::Changed => changed(),
@@ -674,7 +685,14 @@ mod tests {
         s.device.edit_here("Mail", "changed here");
         let met = other_key(s.join().unwrap());
         assert!(!met.is_open() && met.theirs.entries.is_none() && met.ours.entries.is_some());
-        assert_eq!(met.ours_is_older(), None, "nothing says which is older");
+        // Not open, it goes by its date in the folder.
+        let written = |at: std::time::SystemTime| fs::File::options().write(true).open(s.file()).unwrap().set_modified(at).unwrap();
+        let day = std::time::Duration::from_secs(86_400);
+        assert!(met.theirs.changed.is_some());
+        written(std::time::SystemTime::now() - day);
+        assert_eq!(other_key(s.join().unwrap()).ours_is_older(), Some(false));
+        written(std::time::SystemTime::now() + day);
+        assert_eq!(other_key(s.join().unwrap()).ours_is_older(), Some(true));
         // Unanswered, nothing goes there; the other service goes on.
         assert_eq!(s.sync().in_step(), 1);
         assert_eq!(fs::read(s.file()).unwrap(), before);

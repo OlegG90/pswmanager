@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Question, Step } from './api'
-import { answers, copyName, settle, type Questions } from './joining'
+import { answers, copyName, dateText, settle, type Questions } from './joining'
 
 const question = (oursIsOlder: boolean | null): Question => ({
   id: 1,
@@ -10,6 +10,19 @@ const question = (oursIsOlder: boolean | null): Question => ({
   oursIsOlder,
 })
 const titles = (oursIsOlder: boolean | null) => answers(question(oursIsOlder), 'this PC', 'in the app').map((a) => [a.answer, a.title])
+
+describe('the date of a file', () => {
+  const file = (entries: number | null, changed: string | null) => dateText({ name: 'Personal.kdbx', size: 10, entries, changed })
+
+  it('is that of its newest change, or of the file while it is not open', () => {
+    expect(file(2, '2026-12-26T10:00:00+00:00')).toMatch(/^Changed .*2026/)
+    expect(file(null, '2026-12-26T10:00:00+00:00')).toMatch(/^File dated .*2026/)
+  })
+
+  it('says when it is not known', () => {
+    expect([file(2, null), file(null, null)]).toEqual(['Date not known', 'Date not known: it may be newer'])
+  })
+})
 
 describe('what the answers to two databases say', () => {
   it('names the older one, and puts its replacing first', () => {

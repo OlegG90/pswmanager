@@ -708,13 +708,15 @@ pub(crate) mod tests {
 
     /// The folder as a store that names each version by a strong tag, as a
     /// WebDAV server does, counting the reads of the file.
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     struct Tagged {
         folder: synckit::Folder,
         reads: std::sync::Arc<AtomicUsize>,
         /// What another device writes to the file just before the next upload.
         raced: Mutex<Option<Vec<u8>>>,
+        /// Another file goes by the name, as Google Drive allows.
+        several: std::sync::Arc<AtomicBool>,
     }
 
     impl Tagged {
@@ -727,10 +729,18 @@ pub(crate) mod tests {
         }
 
         fn raced(setup: &Setup, raced: Option<Vec<u8>>) -> (crate::remote::FileStore, std::sync::Arc<AtomicUsize>) {
-            let reads = std::sync::Arc::new(AtomicUsize::new(0));
+            let tagged = Tagged::new(setup, raced);
+            let reads = tagged.reads.clone();
+            (tagged.into_file(), reads)
+        }
+
+        fn new(setup: &Setup, raced: Option<Vec<u8>>) -> Tagged {
             let folder = synckit::Folder::new(setup.remote.path.parent().unwrap()).unwrap();
-            let store = std::sync::Arc::new(Tagged { folder, reads: reads.clone(), raced: Mutex::new(raced) });
-            (crate::remote::FileStore { store, path: "base.kdbx".into(), error: crate::remote::remote_error }, reads)
+            Tagged { folder, reads: Default::default(), raced: Mutex::new(raced), several: Default::default() }
+        }
+
+        fn into_file(self) -> crate::remote::FileStore {
+            crate::remote::FileStore { store: std::sync::Arc::new(self), path: "base.kdbx".into(), error: crate::remote::remote_error }
         }
     }
 
@@ -770,9 +780,42 @@ pub(crate) mod tests {
         fn quota(&self) -> Result<Option<synckit::Quota>, synckit::StoreError> {
             self.folder.quota()
         }
+        fn several(&self, _: &str) -> Result<bool, synckit::StoreError> {
+            Ok(self.several.load(Ordering::SeqCst))
+        }
         fn revision(&self, path: &str) -> Result<Option<synckit::Revision>, synckit::StoreError> {
             Ok(self.folder.get(path).ok().map(|(bytes, _)| Tagged::tag(&bytes)))
         }
+    }
+
+    #[test]
+    fn a_second_file_of_the_name_stops_the_sync_until_it_is_gone() {
+        let s = setup();
+        let tagged = Tagged::new(&s, None);
+        let several = tagged.several.clone();
+        let file = tagged.into_file();
+        let stops = || {
+            several.store(true, Ordering::SeqCst);
+            for _ in 0..2 {
+                let Err(SyncError::Failed(why)) = s.sync_through(&file) else { panic!("it goes on") };
+                assert!(why.contains("several files named base.kdbx"), "{why}");
+            }
+            several.store(false, Ordering::SeqCst);
+        };
+        assert_eq!(s.sync_through(&file), Ok(Outcome::UpToDate));
+        // Also with nothing changed: the other file may be the newer one.
+        assert_eq!(s.sync_through(&file), Ok(Outcome::UpToDate));
+        stops();
+        assert_eq!(s.sync_through(&file), Ok(Outcome::UpToDate));
+        s.edit_here("Mail", "changed here");
+        s.elsewhere(|db| db.root_mut().add_entry().set_unprotected(fields::TITLE, "Added there"));
+        let working = s.store.read(|st| st.current.clone()).unwrap();
+        let sides = || (std::fs::read(&working).unwrap(), std::fs::read(&s.remote.path).unwrap());
+        let before = sides();
+        stops();
+        assert!(sides() == before);
+        assert!(matches!(s.sync_through(&file), Ok(Outcome::Merged(_))));
+        assert_eq!(s.password_here("Mail"), "changed here");
     }
 
     #[test]

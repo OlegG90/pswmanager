@@ -114,6 +114,7 @@ impl Remote for InCloud {
     }
 
     fn download(&self) -> Result<(Vec<u8>, String), RemoteError> {
+        self.file_store()?.only_one()?;
         let (bytes, revision) = store(self.cloud).get(&self.name).map_err(|e| failed(self.cloud, e))?;
         Ok((bytes, revision_text(revision)))
     }
@@ -121,6 +122,9 @@ impl Remote for InCloud {
     /// The cloud refuses the write unless the file is still at `expected`
     /// (or, with `None`, there is none yet).
     fn upload(&self, bytes: &[u8], expected: Option<&str>) -> Result<String, RemoteError> {
+        if expected.is_some() {
+            self.file_store()?.only_one()?;
+        }
         let when = expected.map_or(Precondition::IfAbsent, |text| Precondition::IfMatch(revision_of(text)));
         store(self.cloud).put(&self.name, bytes, when).map(revision_text).map_err(|e| failed(self.cloud, e))
     }
