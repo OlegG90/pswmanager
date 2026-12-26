@@ -906,6 +906,13 @@ with a phone. Saving, change detection and the per-change merge below apply eith
 - A file that cannot be read (wrong key, corrupt, mid-sync) is never overwritten; the app shows the error
   and keeps the in-memory data; saving works again once the file can be read (the next change is read
   when the sync client finishes).
+- **A wrong key to a KDBX 3 or KeePass 1 file** is told as one everywhere: at unlock, joining a service and
+  syncing, and the next key known is tried. In these formats the key is checked only on the decrypted data, so
+  a file whose end is damaged cannot be told from one on another key: its key is asked for too, and a password
+  sealed for it counts as one that no longer opens it. A file cut short (half-synced) is told as damaged when its
+  data is not whole 16-byte blocks. The damaged file is kept as any that cannot be read; one in a service gives
+  way only when the person replaces it, and a copy stays here. In KDBX 4 the key is checked first, and such
+  damage is told as damage.
 - **A key derivation no KeePass app sets is refused** before the key is derived with it: nothing in the
   header is checked until then, so a replaced file (on this PC or the remote store) could otherwise make
   every unlock or sync run out of memory or never finish. A database file (opened, read again, or

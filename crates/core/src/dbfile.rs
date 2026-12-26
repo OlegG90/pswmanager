@@ -4,7 +4,7 @@
 use chrono::NaiveDateTime;
 use keepass::config::DatabaseVersion;
 use keepass::db::{CustomIconRef, EntryRef, GroupRef, Icon};
-use keepass::error::{DatabaseKeyError, DatabaseOpenError};
+use keepass::error::{CryptographyError, DatabaseKeyError, DatabaseOpenError};
 use keepass::{Database, DatabaseKey};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
@@ -207,7 +207,7 @@ impl DbFile {
     pub fn open(path: &Path, key: DatabaseKey) -> Result<(Database, DbFile), OpenError> {
         let bytes = fs::read(path).map_err(|e| format!("Cannot open the database: {e}"))?;
         crate::encryption::check_header(&bytes)?;
-        let db = Database::parse(&bytes, key.clone()).map_err(|e| open_error(&e))?;
+        let db = parse(&bytes, key.clone()).map_err(|e| open_error(&e))?;
         let key_changed = db.meta.master_key_changed;
         let file = DbFile {
             path: path.to_path_buf(),
@@ -366,7 +366,7 @@ impl DbFile {
     /// and returns it. The keys known were the other's.
     pub fn replace_with(&mut self, bytes: &[u8], key: DatabaseKey) -> Result<Database, SaveError> {
         crate::encryption::check_header(bytes).map_err(|e| OpenError::from(e).to_string())?;
-        let db = Database::parse(bytes, key.clone()).map_err(|e| open_error(&e).to_string())?;
+        let db = parse(bytes, key.clone()).map_err(|e| open_error(&e).to_string())?;
         self.write(bytes)?;
         self.key_changed = db.meta.master_key_changed;
         self.key = key;
@@ -582,7 +582,7 @@ impl Snapshot {
             if self.passed_over(i, &copy) {
                 continue;
             }
-            match Database::parse(bytes, key.clone()) {
+            match parse(bytes, key.clone()) {
                 Ok(db) => {
                     let key_change = match i {
                         0 => KeyChange::Same,
@@ -684,6 +684,30 @@ fn same_version(a: &EntryRef<'_>, b: &EntryRef<'_>) -> bool {
         && attachments(a) == attachments(b)
 }
 
+/// `Database::parse`, where a key that does not open the file is always
+/// [DatabaseKeyError::IncorrectKey]: every file whose key may be wrong is
+/// opened with this.
+pub(crate) fn parse(bytes: &[u8], key: DatabaseKey) -> Result<Database, DatabaseOpenError> {
+    Database::parse(bytes, key).map_err(|e| wrong_key_told(bytes, e))
+}
+
+/// The error `e` of opening `bytes`, with a wrong key told as one. In KDBX 3
+/// and KeePass 1 files nothing checks the key before the data is decrypted
+/// with it, and keepass-rs takes off the padding first: of 256 wrong keys
+/// about 255 fail there. A damaged end of such a file fails the same way
+/// with the right key, so it counts as a wrong key too, unless the data is
+/// not whole blocks of the cipher (16 bytes): that is a file cut short, as
+/// one half-synced. In KDBX 4 the key and the data are checked before, and
+/// bad padding is damage.
+fn wrong_key_told(bytes: &[u8], e: DatabaseOpenError) -> DatabaseOpenError {
+    let data = crate::encryption::unchecked_data_start(bytes).and_then(|start| bytes.get(start..));
+    let whole = data.is_some_and(|data| !data.is_empty() && data.len() % 16 == 0);
+    match e {
+        DatabaseOpenError::Cryptography(CryptographyError::InvalidPadding(_)) if whole => DatabaseKeyError::IncorrectKey.into(),
+        other => other,
+    }
+}
+
 fn open_error(e: &DatabaseOpenError) -> OpenError {
     match e {
         DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey) => OpenError::WrongKey,
@@ -707,6 +731,154 @@ pub mod tests {
         let path = dir.join("t.kdbx");
         db.save(&mut File::create(&path).unwrap(), key()).unwrap();
         DbFile::open(&path, key()).unwrap()
+    }
+
+    /// A KDBX 3.1 file, which keepass-rs reads but does not write: one made-up
+    /// entry in a root group with the id `root`, on `password`.
+    pub fn kdbx31(root: uuid::Uuid, password: &str) -> Vec<u8> {
+        use aes_gcm::aes::cipher::{BlockCipherEncrypt, KeyInit};
+        use aes_gcm::aes::Aes256;
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        const SEED: [u8; 32] = [7; 32];
+        const IV: [u8; 16] = [9; 16];
+        const START: [u8; 32] = [5; 32];
+
+        let mut file = vec![0x03, 0xd9, 0xa2, 0x9a, 0x67, 0xfb, 0x4b, 0xb5, 0x01, 0x00, 0x03, 0x00];
+        let aes = [0x31, 0xc1, 0xf2, 0xe6, 0xbf, 0x71, 0x43, 0x50, 0xbe, 0x58, 0x05, 0x21, 0x6a, 0xfc, 0x5a, 0xff];
+        // The cipher, no compression, the seeds, one round, the IV, the inner stream (Salsa20) and the start bytes.
+        let header: [(u8, &[u8]); 10] = [
+            (2, &aes),
+            (3, &[0; 4]),
+            (4, &SEED),
+            (5, &SEED),
+            (6, &1u64.to_le_bytes()),
+            (7, &IV),
+            (8, &SEED),
+            (9, &START),
+            (10, &[2, 0, 0, 0]),
+            (0, b"\r\n\r\n"),
+        ];
+        for (kind, value) in header {
+            file.push(kind);
+            file.extend((value.len() as u16).to_le_bytes());
+            file.extend(value);
+        }
+
+        let id = |id: uuid::Uuid| STANDARD.encode(id.as_bytes());
+        let xml = format!(
+            "<KeePassFile><Meta><Generator>Test</Generator></Meta><Root><Group><UUID>{}</UUID><Name>Root</Name>\
+             <Entry><UUID>{}</UUID><String><Key>Title</Key><Value>In the 3.1 file</Value></String></Entry></Group></Root></KeePassFile>",
+            id(root),
+            id(uuid::Uuid::from_u128(31))
+        );
+        let mut data = START.to_vec();
+        for (n, block) in [xml.as_bytes(), b""].into_iter().enumerate() {
+            data.extend((n as u32).to_le_bytes());
+            data.extend(if block.is_empty() { [0; 32] } else { hash(block) });
+            data.extend((block.len() as u32).to_le_bytes());
+            data.extend(block);
+        }
+        let padding = 16 - data.len() % 16;
+        data.extend(vec![padding as u8; padding]);
+
+        let mut transformed = hash(&hash(password.as_bytes()));
+        for half in transformed.as_chunks_mut::<16>().0 {
+            Aes256::new(&SEED.into()).encrypt_block(half.into());
+        }
+        let cipher = Aes256::new(&hash(&[SEED, hash(&transformed)].concat()).into());
+        let mut last = IV;
+        for block in data.as_chunks::<16>().0 {
+            for (byte, plain) in last.iter_mut().zip(block) {
+                *byte ^= plain;
+            }
+            cipher.encrypt_block((&mut last).into());
+            file.extend(last);
+        }
+        file
+    }
+
+    /// The same file, its last byte damaged.
+    pub fn damaged(mut file: Vec<u8>) -> Vec<u8> {
+        *file.last_mut().unwrap() ^= 1;
+        file
+    }
+
+    fn password(password: &str) -> DatabaseKey {
+        DatabaseKey::new().with_password(password)
+    }
+
+    #[test]
+    fn every_wrong_key_to_a_kdbx_3_file_is_a_wrong_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.kdbx");
+        let file = kdbx31(uuid::Uuid::from_u128(1), "pw");
+        fs::write(&path, &file).unwrap();
+        assert_eq!(DbFile::open(&path, key()).unwrap().0.num_entries(), 1);
+
+        // keepass-rs says it in two ways, the plain one only now and then.
+        let (mut padding, mut plain) = (0, 0);
+        for n in 0..1000 {
+            let wrong = password(&format!("wrong {n}"));
+            match Database::parse(&file, wrong.clone()) {
+                Err(DatabaseOpenError::Cryptography(CryptographyError::InvalidPadding(_))) => padding += 1,
+                Err(DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey)) => plain += 1,
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(DbFile::open(&path, wrong).err(), Some(OpenError::WrongKey), "{n}");
+        }
+        assert!(padding > plain && plain > 0, "{padding} and {plain}");
+    }
+
+    #[test]
+    fn bad_padding_is_a_wrong_key_only_where_nothing_checked_the_key_before() {
+        let bad_padding = |file: &[u8]| {
+            let mut errors = (0..).map(|n| Database::parse(file, password(&format!("wrong {n}"))).unwrap_err());
+            errors.find(|e| matches!(e, DatabaseOpenError::Cryptography(_))).unwrap()
+        };
+        let kdbx3 = kdbx31(uuid::Uuid::from_u128(1), "pw");
+        // KeePass 1 with AES, one round, and data no key opens.
+        let mut keepass1 = vec![0x03, 0xd9, 0xa2, 0x9a, 0x65, 0xfb, 0x4b, 0xb5, 2, 0, 0, 0];
+        keepass1.resize(120, 0);
+        keepass1.extend([1, 0, 0, 0]);
+        keepass1.extend([3; 32]);
+        for file in [&kdbx3, &keepass1] {
+            assert_eq!(open_error(&wrong_key_told(file, bad_padding(file))), OpenError::WrongKey);
+        }
+        let mut kdbx4 = Vec::new();
+        Database::new().save(&mut kdbx4, key()).unwrap();
+        assert!(matches!(open_error(&wrong_key_told(&kdbx4, bad_padding(&kdbx3))), OpenError::Other(_)));
+        // A file cut short is not the key's fault, in its header or in its data.
+        let data = crate::encryption::unchecked_data_start(&kdbx3).unwrap();
+        for length in [60, data, data + 40, kdbx3.len() - 1] {
+            assert!(matches!(open_error(&parse(&kdbx3[..length], key()).unwrap_err()), OpenError::Other(_)), "{length}");
+        }
+        assert!(matches!(open_error(&parse(&keepass1[..keepass1.len() - 1], key()).unwrap_err()), OpenError::Other(_)));
+    }
+
+    #[test]
+    fn each_key_known_is_tried_on_a_kdbx_3_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut file) = saved(dir.path(), &Database::new());
+        let copy = kdbx31(uuid::Uuid::from_u128(1), "theirs");
+        for n in 0..8 {
+            file.remember_key(password(&format!("known {n}")));
+        }
+        assert_eq!(file.snapshot().parse(&copy).err(), Some(OpenError::other_key()));
+        file.remember_key(password("theirs"));
+        assert!(file.snapshot().open(&copy).is_ok_and(|(_, key)| key == password("theirs")));
+    }
+
+    #[test]
+    fn a_damaged_kdbx_3_file_is_never_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.kdbx");
+        fs::write(&path, kdbx31(uuid::Uuid::from_u128(1), "pw")).unwrap();
+        let (mut db, mut file) = DbFile::open(&path, key()).unwrap();
+        let broken = damaged(fs::read(&path).unwrap());
+        fs::write(&path, &broken).unwrap();
+        assert!(matches!(file.reload(), Err(OpenError::OtherKey(_))));
+        assert_eq!(file.save(&mut db), Err(SaveError::Changed));
+        assert_eq!(fs::read(&path).unwrap(), broken);
     }
 
     #[test]
