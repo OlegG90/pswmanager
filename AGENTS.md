@@ -18,13 +18,16 @@ a tray app for Windows and an app for Android. The specifications are the source
 | `apps/android/ui/src` | Android UI; imports the shared parts from `src/` |
 | `apps/android/gen/android` | Gradle project and Kotlin plugins (made by `tauri android init`, kept and edited by hand) |
 | `docs` | specs, research notes, design mockups |
+| `tools/git-guard.mjs` | what git's hooks (`.githooks`) check before a commit and a push |
 | `tools/sic2kdbx` | separate SafeInCloud → KDBX converter |
 
 ## Rules
 
 - **The repository is public.** Before every commit and push, check each changed file for private data:
   no real databases, exports, passwords, key files, tokens, personal paths or e-mail addresses. Tests and
-  examples use made-up data only. Secrets never go into issues, PRs, logs or chat.
+  examples use made-up data only. Secrets never go into issues, PRs, logs or chat. Git's hooks
+  (`.githooks`, `tools/git-guard.mjs`) stop the plain cases, and commits and pushes to `main`; they don't
+  replace the check. Never go around them with `--no-verify`.
 - **English** for everything in the repository: code, comments, docs, commit messages, PRs, issues.
 - **Specs change with the code.** A change in behaviour updates `docs/spec.md` and / or
   `docs/spec-android.md` in the same branch, with the issue number (`#123`) where it helps.
@@ -98,6 +101,7 @@ status, GitHub issues describe the larger tasks.
 
 ```
 npm install
+git config core.hooksPath .githooks   # once per clone: git's checks before a commit and a push
 npm test                      # vitest, then cargo test
 npm run typecheck             # types of the Windows UI, then of the Android UI
 cargo clippy --all-targets
