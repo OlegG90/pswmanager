@@ -790,29 +790,31 @@ fn trim_history(db: &mut Database, id: EntryId) {
     }
     let Some(mut entry) = db.entry_mut(id) else { return };
     let Some(history) = &entry.history else { return };
-    let kept: Vec<_> = history.get_entries().iter().take(kept).cloned().collect();
-    let mut trimmed = History::default();
-    for old in kept.into_iter().rev() {
-        trimmed.add_entry(old); // adds at the front, so oldest first keeps the order
-    }
-    entry.history = Some(trimmed);
+    let kept = history_of(history.get_entries()[..kept].iter().cloned());
+    entry.history = Some(kept);
 }
 
-/// Puts every entry's old versions in the order `order` gives for the times
+/// A history of these versions, in this order.
+fn history_of(versions: impl DoubleEndedIterator<Item = Entry>) -> History {
+    let mut history = History::default();
+    for version in versions.rev() {
+        history.add_entry(version); // adds at the front
+    }
+    history
+}
+
+/// Puts every entry's old versions in the order `arrange` gives for the times
 /// they were saved.
-fn reorder_history(db: &mut Database, order: impl Fn(&[Option<NaiveDateTime>]) -> Vec<usize>) {
+fn reorder_history(db: &mut Database, arrange: impl Fn(&[Option<NaiveDateTime>]) -> Vec<usize>) {
     for id in all_entries(db) {
         let Some(mut entry) = db.entry_mut(id) else { continue };
         let Some(history) = &entry.history else { continue };
         let versions = history.get_entries();
-        let order = order(&versions.iter().map(|v| v.times.last_modification).collect::<Vec<_>>());
+        let order = arrange(&versions.iter().map(|v| v.times.last_modification).collect::<Vec<_>>());
         if order.is_sorted() {
             continue;
         }
-        let mut ordered = History::default();
-        for &i in order.iter().rev() {
-            ordered.add_entry(versions[i].clone()); // adds at the front
-        }
+        let ordered = history_of(order.iter().map(|&i| versions[i].clone()));
         entry.history = Some(ordered);
     }
 }
@@ -829,9 +831,10 @@ fn newest_first(times: &[Option<NaiveDateTime>], order: impl Iterator<Item = usi
 /// app and keepass-rs's own edits work with it. KeePass files have it oldest
 /// first; this app used to write it newest first, and a file edited by both is
 /// in neither order. A version without a time counts as the oldest.
-pub fn history_from_file(db: &mut Database) {
+pub(crate) fn history_from_file(db: &mut Database) {
     reorder_history(db, |times| {
-        // Versions saved in the same second keep the file's order.
+        // The times at its two ends say which end is the newer one, also for
+        // the versions saved in the same second.
         if times.first() <= times.last() {
             newest_first(times, (0..times.len()).rev())
         } else {
@@ -840,9 +843,9 @@ pub fn history_from_file(db: &mut Database) {
     });
 }
 
-/// Turns every entry's history between newest first and the oldest first of a
-/// KeePass file: other apps keep the versions at its end when they trim it.
-pub fn turn_history(db: &mut Database) {
+/// Reverses every entry's history, between newest first and the oldest first
+/// of a KeePass file: other apps keep the versions at its end when they trim it.
+pub(crate) fn reverse_history(db: &mut Database) {
     reorder_history(db, |times| (0..times.len()).rev().collect());
 }
 
@@ -1375,12 +1378,8 @@ fn join_history(theirs: &mut Database, ours: &Database) -> Vec<EntryId> {
             continue;
         }
         let mut all: Vec<Entry> = history.into_iter().chain(missing).collect();
-        all.sort_by_key(|v| v.times.last_modification); // oldest first
-        let mut joined_history = History::default();
-        for version in all {
-            joined_history.add_entry(version); // adds at the front: newest first
-        }
-        theirs.entry_mut(id).expect("checked above").history = Some(joined_history);
+        all.sort_by_key(|v| Reverse(v.times.last_modification));
+        theirs.entry_mut(id).expect("checked above").history = Some(history_of(all.into_iter()));
         trim_history(theirs, id);
         joined.push(id);
     }

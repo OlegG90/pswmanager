@@ -696,9 +696,9 @@ pub(crate) fn parse(bytes: &[u8], key: DatabaseKey) -> Result<Database, Database
 /// `db` stays as it was.
 fn written(db: &mut Database, key: DatabaseKey) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
-    crate::edit::turn_history(db);
+    crate::edit::reverse_history(db);
     let saved = db.save(&mut bytes, key);
-    crate::edit::turn_history(db);
+    crate::edit::reverse_history(db);
     saved.map_err(|e| format!("Cannot write the database: {e}"))?;
     Ok(bytes)
 }
