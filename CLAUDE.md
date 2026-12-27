@@ -12,6 +12,8 @@
   need as a capability, with the app's context only as an example. `.claude/settings.json` denies edits
   to SyncKit's checkout and Cargo's copy of it; from a worktree the hook `.claude/hooks/synckit-guard.mjs`
   does. SyncKit's folder is not added to sessions here.
+- The maintainer's own skills, where installed, take their details from `AGENTS.md`: `/phone-test` before a pull
+  request that changes the Android app, `/after-merge` for step 8, `/release` (started by the maintainer only).
 - Talk to the maintainer in Ukrainian; everything written into the repository stays in English.
 - When an APK is waiting to be built, watch the run the push started (`gh run watch`) rather than
   dispatching another one.
