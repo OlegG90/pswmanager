@@ -346,11 +346,10 @@ impl DbFile {
         // Every saved file keeps the history within the database's limits,
         // so versions a merge brought back are trimmed again.
         crate::edit::trim_all_history(db);
-        let db = &*db;
         self.check_unchanged()?;
-        let mut bytes = Vec::new();
-        db.save(&mut bytes, key.clone()).map_err(|e| format!("Cannot write the database: {e}"))?;
-        let reread = Database::parse(&bytes, key.clone())
+        let bytes = written(db, key.clone())?;
+        let db = &*db;
+        let reread = parse(&bytes, key.clone())
             .map_err(|e| format!("The new file did not open again ({e}); nothing was saved"))?;
         if !same_content(&reread, db) {
             return Err(SaveError::Failed("The new file did not read back the same; nothing was saved".into()));
@@ -685,10 +684,23 @@ fn same_version(a: &EntryRef<'_>, b: &EntryRef<'_>) -> bool {
 }
 
 /// `Database::parse`, where a key that does not open the file is always
-/// [DatabaseKeyError::IncorrectKey]: every file whose key may be wrong is
-/// opened with this.
+/// [DatabaseKeyError::IncorrectKey], and the histories come newest first
+/// ([crate::edit::history_from_file]): every file is opened with this.
 pub(crate) fn parse(bytes: &[u8], key: DatabaseKey) -> Result<Database, DatabaseOpenError> {
-    Database::parse(bytes, key).map_err(|e| wrong_key_told(bytes, e))
+    let mut db = Database::parse(bytes, key).map_err(|e| wrong_key_told(bytes, e))?;
+    crate::edit::history_from_file(&mut db);
+    Ok(db)
+}
+
+/// The file `db` makes, with the histories oldest first, as KeePass has them;
+/// `db` stays as it was.
+fn written(db: &mut Database, key: DatabaseKey) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    crate::edit::reverse_history(db);
+    let saved = db.save(&mut bytes, key);
+    crate::edit::reverse_history(db);
+    saved.map_err(|e| format!("Cannot write the database: {e}"))?;
+    Ok(bytes)
 }
 
 /// The error `e` of opening `bytes`, with a wrong key told as one. In KDBX 3
@@ -966,6 +978,82 @@ pub mod tests {
         file.save(&mut db).unwrap();
         let (reopened, _) = DbFile::open(&dir.path().join("t.kdbx"), key()).unwrap();
         assert!(same_content(&reopened, &db));
+    }
+
+    fn at(second: u32) -> NaiveDateTime {
+        chrono::NaiveDate::from_ymd_opt(2030, 1, 1).unwrap().and_hms_opt(12, 0, second).unwrap()
+    }
+
+    /// A database whose one entry, saved at second 50, has old versions in
+    /// this order in the file: each by its title and the second it was saved.
+    fn with_history(in_file: &[(&str, u32)]) -> Database {
+        let mut db = Database::new();
+        let id = db.root_mut().add_entry().id();
+        let version = |db: &Database, title: &str, second: u32| {
+            let mut version = (*db.entry(id).unwrap()).clone();
+            version.set_unprotected("Title", title);
+            version.times.last_modification = Some(at(second));
+            version
+        };
+        let mut history = keepass::db::History::default();
+        for (title, second) in in_file.iter().rev() {
+            history.add_entry(version(&db, title, *second)); // adds at the front
+        }
+        let mut entry = db.entry_mut(id).unwrap();
+        entry.history = Some(history);
+        entry.times.last_modification = Some(at(50));
+        db
+    }
+
+    /// The titles of the one entry's old versions, as they come.
+    fn history_of(db: &Database) -> Vec<String> {
+        let entry = db.iter_all_entries().next().unwrap();
+        let versions = entry.history.as_ref().unwrap().get_entries();
+        versions.iter().map(|v| v.get_title().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn the_history_limit_drops_the_oldest_versions_whoever_wrote_the_file() {
+        // KeePassXC writes the oldest first, this app did the newest first,
+        // and both edited the last one.
+        for in_file in [[("a", 1), ("b", 2), ("c", 3)], [("c", 3), ("b", 2), ("a", 1)], [("b", 2), ("a", 1), ("c", 3)]] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut start = with_history(&in_file);
+            start.meta.history_max_items = Some(2);
+            let (mut db, mut file) = saved(dir.path(), &start);
+            assert_eq!(history_of(&db), ["c", "b", "a"], "the newest first, from {in_file:?}");
+            file.save(&mut db).unwrap();
+            assert_eq!(history_of(&db), ["c", "b"], "from {in_file:?}");
+            // As KeePass has it, which drops versions from the front.
+            let raw = Database::parse(&fs::read(dir.path().join("t.kdbx")).unwrap(), key()).unwrap();
+            assert_eq!(history_of(&raw), ["b", "c"], "in the file, from {in_file:?}");
+        }
+    }
+
+    #[test]
+    fn versions_saved_in_the_same_second_keep_their_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut db, mut file) = saved(dir.path(), &with_history(&[("a", 1), ("b", 1), ("c", 1)]));
+        for _ in 0..2 {
+            assert_eq!(history_of(&db), ["c", "b", "a"]);
+            file.save(&mut db).unwrap();
+            db = DbFile::open(&dir.path().join("t.kdbx"), key()).unwrap().0;
+        }
+    }
+
+    #[test]
+    fn a_file_with_its_history_in_another_order_holds_the_same_data() {
+        let theirs = with_history(&[("a", 1), ("b", 2)]);
+        let mut ours = theirs.clone();
+        let id = ours.iter_all_entries().next().unwrap().id();
+        let mut turned = keepass::db::History::default();
+        for version in theirs.entry(id).unwrap().history.as_ref().unwrap().get_entries() {
+            turned.add_entry(version.clone());
+        }
+        ours.entry_mut(id).unwrap().history = Some(turned);
+        let dir = tempfile::tempdir().unwrap();
+        let (ours, theirs) = (saved(dir.path(), &ours).0, saved(dir.path(), &theirs).0);
+        assert!(same_content(&ours, &theirs));
     }
 
     #[test]

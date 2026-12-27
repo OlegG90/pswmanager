@@ -8,6 +8,7 @@ use keepass::db::{fields, AutoType, AutoTypeAssociation, CustomIconId, Entry, En
 use chrono::{NaiveDateTime, SecondsFormat, Timelike};
 use keepass::Database;
 use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet, VecDeque};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -789,18 +790,71 @@ fn trim_history(db: &mut Database, id: EntryId) {
     }
     let Some(mut entry) = db.entry_mut(id) else { return };
     let Some(history) = &entry.history else { return };
-    let kept: Vec<_> = history.get_entries().iter().take(kept).cloned().collect();
-    let mut trimmed = History::default();
-    for old in kept.into_iter().rev() {
-        trimmed.add_entry(old); // adds at the front, so oldest first keeps the order
-    }
-    entry.history = Some(trimmed);
+    let kept = history_of(history.get_entries()[..kept].iter().cloned());
+    entry.history = Some(kept);
 }
 
-/// Trims every entry's history to the database's limits and lets go of the
-/// files no version uses any more, so they leave the file too. Every save
-/// does this ([crate::dbfile::DbFile::save]).
+/// A history of these versions, in this order.
+fn history_of(versions: impl DoubleEndedIterator<Item = Entry>) -> History {
+    let mut history = History::default();
+    for version in versions.rev() {
+        history.add_entry(version); // adds at the front
+    }
+    history
+}
+
+/// Puts every entry's old versions in the order `arrange` gives for the times
+/// they were saved.
+fn reorder_history(db: &mut Database, arrange: impl Fn(&[Option<NaiveDateTime>]) -> Vec<usize>) {
+    for id in all_entries(db) {
+        let Some(mut entry) = db.entry_mut(id) else { continue };
+        let Some(history) = &entry.history else { continue };
+        let versions = history.get_entries();
+        let order = arrange(&versions.iter().map(|v| v.times.last_modification).collect::<Vec<_>>());
+        if order.is_sorted() {
+            continue;
+        }
+        let ordered = history_of(order.iter().map(|&i| versions[i].clone()));
+        entry.history = Some(ordered);
+    }
+}
+
+/// The versions of `order` by the times they were saved, the newest first;
+/// those of one time stay in their order.
+fn newest_first(times: &[Option<NaiveDateTime>], order: impl Iterator<Item = usize>) -> Vec<usize> {
+    let mut order: Vec<usize> = order.collect();
+    order.sort_by_key(|&i| Reverse(times[i]));
+    order
+}
+
+/// Puts every entry's history of a database just read newest first, as the
+/// app and keepass-rs's own edits work with it. KeePass files have it oldest
+/// first; this app used to write it newest first, and a file edited by both is
+/// in neither order. A version without a time counts as the oldest.
+pub(crate) fn history_from_file(db: &mut Database) {
+    reorder_history(db, |times| {
+        // The times at its two ends say which end is the newer one, also for
+        // the versions saved in the same second.
+        if times.first() <= times.last() {
+            newest_first(times, (0..times.len()).rev())
+        } else {
+            newest_first(times, 0..times.len())
+        }
+    });
+}
+
+/// Reverses every entry's history, between newest first and the oldest first
+/// of a KeePass file: other apps keep the versions at its end when they trim it.
+pub(crate) fn reverse_history(db: &mut Database) {
+    reorder_history(db, |times| (0..times.len()).rev().collect());
+}
+
+/// Trims every entry's history to the database's limits, the oldest versions
+/// going first, and lets go of the files no version uses any more, so they
+/// leave the file too. Every save does this ([crate::dbfile::DbFile::save]).
 pub fn trim_all_history(db: &mut Database) {
+    // An edit after the clock was set back files a version older than the next.
+    reorder_history(db, |times| newest_first(times, 0..times.len()));
     for id in all_entries(db) {
         trim_history(db, id);
     }
@@ -1324,12 +1378,8 @@ fn join_history(theirs: &mut Database, ours: &Database) -> Vec<EntryId> {
             continue;
         }
         let mut all: Vec<Entry> = history.into_iter().chain(missing).collect();
-        all.sort_by_key(|v| v.times.last_modification); // oldest first
-        let mut joined_history = History::default();
-        for version in all {
-            joined_history.add_entry(version); // adds at the front: newest first
-        }
-        theirs.entry_mut(id).expect("checked above").history = Some(joined_history);
+        all.sort_by_key(|v| Reverse(v.times.last_modification));
+        theirs.entry_mut(id).expect("checked above").history = Some(history_of(all.into_iter()));
         trim_history(theirs, id);
         joined.push(id);
     }
