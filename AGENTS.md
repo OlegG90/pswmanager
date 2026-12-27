@@ -126,7 +126,9 @@ npm run clean                 # removes builds and generated files (target, dist
   branch that touches the Android app, the core or the root manifests and lockfiles starts the build by
   itself; starting it by hand as well cancels one of the two runs. The artifact `pswmanager-apk` holds
   `universal/release/app-universal-release.apk` (a debug APK where the signing secrets are missing, as
-  on forks); install it with `adb install -r <apk>`.
+  on forks); install it with `adb install -r <apk>`. The app's id is `io.github.olegg90.pswmanager`. Never
+  uninstall it from the maintainer's phone or clear its data to get a build on: its databases' working
+  copies go with it, and changes that are not synced yet.
 - The **Google Play build** (#394) is the same code without All files access (`PSWM_PLAY_BUILD=true`). To
   try it, start the *Android* workflow by hand with *play* on: its APK replaces the usual one in the
   artifact, beside `pswmanager-play-aab`. It needs the release key's secrets (no Play build on a fork).
@@ -140,7 +142,8 @@ Version tags and releases are cut from `main` after the merge, never from a bran
 
 1. A pull request from `chore/version-X.Y.Z` raises `version` in the root `Cargo.toml`
    (`[workspace.package]`); `Cargo.lock` follows.
-2. After it is merged: `git tag vX.Y.Z` on `main` and `git push origin vX.Y.Z`.
+2. After it is merged and the checks on `main` are green: `git tag vX.Y.Z` on `main` and
+   `git push origin vX.Y.Z`.
 3. The *Release* workflow checks the tag matches the version and publishes `pswm-x64.exe`,
    `pswm-arm64.exe` and `pswmanager-android.apk`. Make sure all three are on the release.
 4. The same run keeps `pswmanager-play.aab` (the Google Play build) as its artifact `pswmanager-play`, not on
