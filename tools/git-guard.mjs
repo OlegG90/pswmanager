@@ -7,7 +7,7 @@ import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 
 const fixtures = 'crates/core/tests/fixtures/'
-const privateFile = /\.(kdbx|kdbx\.bak|keyx|p12|pfx|jks|keystore|pem)$/i
+const privateFile = /\.(kdbx|kdbx\.bak|pswm-tmp|keyx|p12|pfx|jks|keystore|pem)$/i
 
 // Kinds of secrets with a shape of their own. A private key counts as a line of
 // its own or with a real key's length after it: the code names the markers.
@@ -22,7 +22,9 @@ const secrets = [
 /** What must not be published in a diff made with `-U0`; the texts name the file, never the data. */
 export function problemsIn(diff, { home = '', email = '' } = {}) {
   const found = new Set()
-  const ownHome = home.replaceAll('\\', '/').toLowerCase()
+  // Without the drive, which Git Bash writes as /c. The name must end there: Ann is not Anna.
+  const ownHome = home.replaceAll('\\', '/').replace(/^[a-z]:/i, '').toLowerCase()
+  const namesHome = (text) => ownHome && `${text.replace(/\\+/g, '/')} `.split(ownHome).slice(1).some((rest) => /^[^\w.-]/.test(rest))
   const ownEmail = email.toLowerCase()
   let file = ''
   let inHeader = false
@@ -42,8 +44,7 @@ export function problemsIn(diff, { home = '', email = '' } = {}) {
       const text = line.slice(1)
       for (const [name, shape] of secrets) if (shape.test(text)) found.add(`${file}: ${name}`)
       const plain = text.toLowerCase()
-      // Written with \, with / or escaped in a string (\\).
-      if (ownHome && plain.replace(/\\+/g, '/').includes(ownHome)) found.add(`${file}: the path of your home folder`)
+      if (namesHome(plain)) found.add(`${file}: the path of your home folder`)
       if (ownEmail && plain.includes(ownEmail)) found.add(`${file}: your e-mail address`)
     }
   }
@@ -84,7 +85,8 @@ async function beforePush() {
   for (const { sha, remoteRef, deletes } of pushedRefs(input)) {
     if (remoteRef === 'refs/heads/main') problems.push('main takes changes from pull requests only: push a branch')
     // Every commit is read, not the sum of them: what a later one removes is published too.
-    if (!deletes) problems.push(...scan(git('-c', 'core.quotePath=false', 'log', '-p', '--format=', ...diffOptions, sha, '--not', '--remotes')))
+    // Of a merge, only what was changed by hand in it (`remerge`).
+    if (!deletes) problems.push(...scan(git('-c', 'core.quotePath=false', 'log', '-p', '--diff-merges=remerge', '--format=', ...diffOptions, sha, '--not', '--remotes')))
   }
   return problems
 }

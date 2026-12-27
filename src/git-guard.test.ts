@@ -33,9 +33,10 @@ describe('git guard', () => {
 
   it('stops the home folder however it is written, and the e-mail address', () => {
     const own = { home: 'C:\\Users\\Ann', email: 'ann@example.com' }
-    for (const path of ['C:\\Users\\Ann\\x', 'C:/Users/ann/x', 'C:\\\\Users\\\\Ann\\\\x']) {
+    for (const path of ['C:\\Users\\Ann\\x', 'C:/Users/ann/x', 'C:\\\\Users\\\\Ann\\\\x', '/c/Users/Ann/x', 'cd C:\\Users\\Ann']) {
       expect(problemsIn(added('a.md', path), own)).toEqual(['a.md: the path of your home folder'])
     }
+    expect(problemsIn(added('a.md', 'C:\\Users\\Anna\\x'), own)).toEqual([])
     expect(problemsIn(added('a.md', 'Ann@Example.com'), own)).toEqual(['a.md: your e-mail address'])
   })
 
