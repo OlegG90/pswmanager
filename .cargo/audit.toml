@@ -10,4 +10,10 @@ ignore = [
     # is not affected either. Drop this once a stable crypto_box moves to
     # curve25519-dalek >= 5.1.
     "RUSTSEC-2026-0620",
+    # zbus: a message with an unknown header field stops a program from reading
+    # D-Bus. It comes in only through Tauri's opener and single-instance plugins,
+    # and only on Linux: neither the Windows nor the Android build has it. The
+    # fix is in zbus 6.9, and both plugins still ask for ^5.9. Drop this once
+    # they move to zbus >= 6.9, or before an app is built for Linux.
+    "RUSTSEC-2026-0724",
 ]
