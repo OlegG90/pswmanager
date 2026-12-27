@@ -8,6 +8,7 @@ use keepass::db::{fields, AutoType, AutoTypeAssociation, CustomIconId, Entry, En
 use chrono::{NaiveDateTime, SecondsFormat, Timelike};
 use keepass::Database;
 use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet, VecDeque};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -797,10 +798,60 @@ fn trim_history(db: &mut Database, id: EntryId) {
     entry.history = Some(trimmed);
 }
 
-/// Trims every entry's history to the database's limits and lets go of the
-/// files no version uses any more, so they leave the file too. Every save
-/// does this ([crate::dbfile::DbFile::save]).
+/// Puts every entry's old versions in the order `order` gives for the times
+/// they were saved.
+fn reorder_history(db: &mut Database, order: impl Fn(&[Option<NaiveDateTime>]) -> Vec<usize>) {
+    for id in all_entries(db) {
+        let Some(mut entry) = db.entry_mut(id) else { continue };
+        let Some(history) = &entry.history else { continue };
+        let versions = history.get_entries();
+        let order = order(&versions.iter().map(|v| v.times.last_modification).collect::<Vec<_>>());
+        if order.is_sorted() {
+            continue;
+        }
+        let mut ordered = History::default();
+        for &i in order.iter().rev() {
+            ordered.add_entry(versions[i].clone()); // adds at the front
+        }
+        entry.history = Some(ordered);
+    }
+}
+
+/// The versions of `order` by the times they were saved, the newest first;
+/// those of one time stay in their order.
+fn newest_first(times: &[Option<NaiveDateTime>], order: impl Iterator<Item = usize>) -> Vec<usize> {
+    let mut order: Vec<usize> = order.collect();
+    order.sort_by_key(|&i| Reverse(times[i]));
+    order
+}
+
+/// Puts every entry's history of a database just read newest first, as the
+/// app and keepass-rs's own edits work with it. KeePass files have it oldest
+/// first; this app used to write it newest first, and a file edited by both is
+/// in neither order. A version without a time counts as the oldest.
+pub fn history_from_file(db: &mut Database) {
+    reorder_history(db, |times| {
+        // Versions saved in the same second keep the file's order.
+        if times.first() <= times.last() {
+            newest_first(times, (0..times.len()).rev())
+        } else {
+            newest_first(times, 0..times.len())
+        }
+    });
+}
+
+/// Turns every entry's history between newest first and the oldest first of a
+/// KeePass file: other apps keep the versions at its end when they trim it.
+pub fn turn_history(db: &mut Database) {
+    reorder_history(db, |times| (0..times.len()).rev().collect());
+}
+
+/// Trims every entry's history to the database's limits, the oldest versions
+/// going first, and lets go of the files no version uses any more, so they
+/// leave the file too. Every save does this ([crate::dbfile::DbFile::save]).
 pub fn trim_all_history(db: &mut Database) {
+    // An edit after the clock was set back files a version older than the next.
+    reorder_history(db, |times| newest_first(times, 0..times.len()));
     for id in all_entries(db) {
         trim_history(db, id);
     }

@@ -341,6 +341,10 @@ kept, not even in history.
   history opens again.
   Offered for entries in use and templates, not in the trash.
 - Versions are not deleted one by one; the history is trimmed to the database's limit.
+- **Order.** In the file the versions are oldest first, as KeePass and KeePassXC keep them: those drop versions
+  from the front when they trim. The app goes by when each version was saved, whatever the order in the file:
+  its versions up to 0.26.1 wrote them newest first, and a file edited by both was in neither order. A file read
+  in another order counts as unchanged; the order is put right the next time it is saved.
 - As everywhere, the window gets the dates and the names of what changed; a value leaves the backend
   only when it is shown, revealed or copied.
 
