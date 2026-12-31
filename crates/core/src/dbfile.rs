@@ -4,7 +4,7 @@
 use chrono::NaiveDateTime;
 use keepass::config::DatabaseVersion;
 use keepass::db::{CustomIconRef, EntryRef, GroupRef, Icon};
-use keepass::error::{CryptographyError, DatabaseKeyError, DatabaseOpenError};
+use keepass::error::{DatabaseKeyError, DatabaseOpenError};
 use keepass::{Database, DatabaseKey};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
@@ -683,11 +683,11 @@ fn same_version(a: &EntryRef<'_>, b: &EntryRef<'_>) -> bool {
         && attachments(a) == attachments(b)
 }
 
-/// `Database::parse`, where a key that does not open the file is always
-/// [DatabaseKeyError::IncorrectKey], and the histories come newest first
+/// `Database::parse`, where a KeePass 1 file cut short is told as one
+/// ([cut_short_told]), and the histories come newest first
 /// ([crate::edit::history_from_file]): every file is opened with this.
 pub(crate) fn parse(bytes: &[u8], key: DatabaseKey) -> Result<Database, DatabaseOpenError> {
-    let mut db = Database::parse(bytes, key).map_err(|e| wrong_key_told(bytes, e))?;
+    let mut db = Database::parse(bytes, key).map_err(|e| cut_short_told(bytes, e))?;
     crate::edit::history_from_file(&mut db);
     Ok(db)
 }
@@ -703,19 +703,13 @@ fn written(db: &mut Database, key: DatabaseKey) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// The error `e` of opening `bytes`, with a wrong key told as one. In KDBX 3
-/// and KeePass 1 files nothing checks the key before the data is decrypted
-/// with it, and keepass-rs takes off the padding first: of 256 wrong keys
-/// about 255 fail there. A damaged end of such a file fails the same way
-/// with the right key, so it counts as a wrong key too, unless the data is
-/// not whole blocks of the cipher (16 bytes): that is a file cut short, as
-/// one half-synced. In KDBX 4 the key and the data are checked before, and
-/// bad padding is damage.
-fn wrong_key_told(bytes: &[u8], e: DatabaseOpenError) -> DatabaseOpenError {
-    let data = crate::encryption::unchecked_data_start(bytes).and_then(|start| bytes.get(start..));
-    let whole = data.is_some_and(|data| !data.is_empty() && data.len() % 16 == 0);
+/// The error `e` of opening `bytes`, with a KeePass 1 file cut short told as
+/// one. Nothing in that format tells a wrong key from damage, so keepass-rs
+/// says a wrong key for both; but no key opens a file cut short, as one
+/// half-synced, whose data is not whole blocks.
+fn cut_short_told(bytes: &[u8], e: DatabaseOpenError) -> DatabaseOpenError {
     match e {
-        DatabaseOpenError::Cryptography(CryptographyError::InvalidPadding(_)) if whole => DatabaseKeyError::IncorrectKey.into(),
+        DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey) if crate::encryption::keepass1_cut_short(bytes) => DatabaseOpenError::UnexpectedEof,
         other => other,
     }
 }
@@ -827,44 +821,31 @@ pub mod tests {
         fs::write(&path, &file).unwrap();
         assert_eq!(DbFile::open(&path, key()).unwrap().0.num_entries(), 1);
 
-        // keepass-rs says it in two ways, the plain one only now and then.
-        let (mut padding, mut plain) = (0, 0);
         for n in 0..1000 {
-            let wrong = password(&format!("wrong {n}"));
-            match Database::parse(&file, wrong.clone()) {
-                Err(DatabaseOpenError::Cryptography(CryptographyError::InvalidPadding(_))) => padding += 1,
-                Err(DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey)) => plain += 1,
-                other => panic!("{other:?}"),
-            }
-            assert_eq!(DbFile::open(&path, wrong).err(), Some(OpenError::WrongKey), "{n}");
+            assert_eq!(DbFile::open(&path, password(&format!("wrong {n}"))).err(), Some(OpenError::WrongKey), "{n}");
         }
-        assert!(padding > plain && plain > 0, "{padding} and {plain}");
     }
 
     #[test]
-    fn bad_padding_is_a_wrong_key_only_where_nothing_checked_the_key_before() {
-        let bad_padding = |file: &[u8]| {
-            let mut errors = (0..).map(|n| Database::parse(file, password(&format!("wrong {n}"))).unwrap_err());
-            errors.find(|e| matches!(e, DatabaseOpenError::Cryptography(_))).unwrap()
-        };
+    fn a_file_cut_short_is_not_the_keys_fault() {
+        let refused = |file: &[u8]| open_error(&parse(file, key()).unwrap_err());
+        // In its header or in its data, in whole blocks or not.
         let kdbx3 = kdbx31(uuid::Uuid::from_u128(1), "pw");
-        // KeePass 1 with AES, one round, and data no key opens.
+        for length in [60, kdbx3.len() - 40, kdbx3.len() - 16, kdbx3.len() - 1] {
+            assert!(matches!(refused(&kdbx3[..length]), OpenError::Other(_)), "{length}");
+        }
+        // KeePass 1 with AES, one round, and data no key opens: only what is
+        // left of a block tells that it was cut short.
         let mut keepass1 = vec![0x03, 0xd9, 0xa2, 0x9a, 0x65, 0xfb, 0x4b, 0xb5, 2, 0, 0, 0];
         keepass1.resize(120, 0);
         keepass1.extend([1, 0, 0, 0]);
         keepass1.extend([3; 32]);
-        for file in [&kdbx3, &keepass1] {
-            assert_eq!(open_error(&wrong_key_told(file, bad_padding(file))), OpenError::WrongKey);
+        for length in [124 + 32, 124 + 16] {
+            assert_eq!(refused(&keepass1[..length]), OpenError::WrongKey, "{length}");
         }
-        let mut kdbx4 = Vec::new();
-        Database::new().save(&mut kdbx4, key()).unwrap();
-        assert!(matches!(open_error(&wrong_key_told(&kdbx4, bad_padding(&kdbx3))), OpenError::Other(_)));
-        // A file cut short is not the key's fault, in its header or in its data.
-        let data = crate::encryption::unchecked_data_start(&kdbx3).unwrap();
-        for length in [60, data, data + 40, kdbx3.len() - 1] {
-            assert!(matches!(open_error(&parse(&kdbx3[..length], key()).unwrap_err()), OpenError::Other(_)), "{length}");
+        for length in [60, 124, 124 + 31] {
+            assert!(matches!(refused(&keepass1[..length]), OpenError::Other(_)), "{length}");
         }
-        assert!(matches!(open_error(&parse(&keepass1[..keepass1.len() - 1], key()).unwrap_err()), OpenError::Other(_)));
     }
 
     #[test]
@@ -888,7 +869,7 @@ pub mod tests {
         let (mut db, mut file) = DbFile::open(&path, key()).unwrap();
         let broken = damaged(fs::read(&path).unwrap());
         fs::write(&path, &broken).unwrap();
-        assert!(matches!(file.reload(), Err(OpenError::OtherKey(_))));
+        assert!(matches!(file.reload(), Err(OpenError::Other(_))));
         assert_eq!(file.save(&mut db), Err(SaveError::Changed));
         assert_eq!(fs::read(&path).unwrap(), broken);
     }

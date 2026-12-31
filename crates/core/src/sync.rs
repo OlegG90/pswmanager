@@ -1019,12 +1019,13 @@ pub(crate) mod tests {
         let broken = damaged(kdbx31(uuid::Uuid::from_u128(1), "test"));
         fs::write(&s.remote.path, &broken).unwrap();
         s.edit_here("Mail", "from the PC");
-        assert_eq!(s.sync(), Err(SyncError::OtherKey));
-        assert_eq!(s.sync(), Err(SyncError::OtherKey));
+        for _ in 0..2 {
+            assert!(matches!(s.sync(), Err(SyncError::Failed(_))));
+        }
         assert_eq!(fs::read(&s.remote.path).unwrap(), broken);
 
-        // Damaged here, it looks like one on an old key: unlocking does not
-        // put the remote file, changed since and on this key, in its place.
+        // Damaged here: unlocking does not put the remote file, changed since
+        // and on this key, in its place.
         let s = setup();
         s.session.set(None);
         s.elsewhere(|db| db.root_mut().add_entry().set_unprotected(fields::TITLE, "Added on the phone"));

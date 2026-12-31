@@ -1,11 +1,4 @@
 # Settings for `cargo audit` (the Audit workflow and local runs).
 
 [advisories]
-ignore = [
-    # curve25519-dalek: scalar multiplication bug in the AVX-512 backend. It
-    # comes in only through crypto_box 0.9 (the browser extension's channel),
-    # which needs curve25519-dalek 4. Version 4.1.4, the one locked here, has
-    # the fix, but the advisory doesn't list it as patched yet. Drop this once
-    # it does (https://github.com/rustsec/advisory-db/pull/3838).
-    "RUSTSEC-2026-0620",
-]
+ignore = []
