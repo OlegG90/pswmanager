@@ -223,18 +223,10 @@ pub fn check_header(file: &[u8]) -> Result<(), TooCostly> {
     Ok(())
 }
 
-/// Where the encrypted data of a KDBX 3 or KeePass 1 file starts: the formats
-/// in which nothing checks the key before the data is decrypted. `None` for
-/// any other file, or a header that does not read.
-pub(crate) fn unchecked_data_start(file: &[u8]) -> Option<usize> {
-    match (le(file, 4, 4), le(file, 10, 2)) {
-        (Some(0xb54b_fb65), _) => Some(124),
-        (Some(0xb54b_fb67), Some(3)) => {
-            let end = 12 + header_entries(file, 2).map(|(_, value)| 3 + value.len()).sum::<usize>();
-            Some(end + 3 + usize::try_from(le(file, end + 1, 2)?).ok()?)
-        }
-        _ => None,
-    }
+/// The encrypted data of a KeePass 1 file. `None` for any other file, or one
+/// that ends in its header.
+pub(crate) fn keepass1_data(file: &[u8]) -> Option<&[u8]> {
+    (le(file, 4, 4) == Some(0xb54b_fb65)).then(|| file.get(124..))?
 }
 
 /// The outer header's entries after the 12 bytes of signature and version:
