@@ -223,10 +223,10 @@ pub fn check_header(file: &[u8]) -> Result<(), TooCostly> {
     Ok(())
 }
 
-/// The encrypted data of a KeePass 1 file. `None` for any other file, or one
-/// that ends in its header.
-pub(crate) fn keepass1_data(file: &[u8]) -> Option<&[u8]> {
-    (le(file, 4, 4) == Some(0xb54b_fb65)).then(|| file.get(124..))?
+/// True for a KeePass 1 file with no data after its header, or with data that
+/// is not whole blocks of the cipher (16 bytes): no key opens it.
+pub(crate) fn keepass1_cut_short(file: &[u8]) -> bool {
+    le(file, 4, 4) == Some(0xb54b_fb65) && file.get(124..).is_some_and(|data| data.is_empty() || data.len() % 16 != 0)
 }
 
 /// The outer header's entries after the 12 bytes of signature and version:

@@ -705,12 +705,11 @@ fn written(db: &mut Database, key: DatabaseKey) -> Result<Vec<u8>, String> {
 
 /// The error `e` of opening `bytes`, with a KeePass 1 file cut short told as
 /// one. Nothing in that format tells a wrong key from damage, so keepass-rs
-/// says a wrong key for both; but data that is not whole blocks of the cipher
-/// (16 bytes) no key opens: that is a file cut short, as one half-synced.
+/// says a wrong key for both; but no key opens a file cut short, as one
+/// half-synced, whose data is not whole blocks.
 fn cut_short_told(bytes: &[u8], e: DatabaseOpenError) -> DatabaseOpenError {
-    let cut_short = crate::encryption::keepass1_data(bytes).is_some_and(|data| data.is_empty() || data.len() % 16 != 0);
     match e {
-        DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey) if cut_short => DatabaseOpenError::UnexpectedEof,
+        DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey) if crate::encryption::keepass1_cut_short(bytes) => DatabaseOpenError::UnexpectedEof,
         other => other,
     }
 }
