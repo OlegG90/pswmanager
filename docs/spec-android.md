@@ -185,8 +185,9 @@ As in the mockups `2a`–`5a`.
 - **Swipes on the list** (#194): a swipe to the right brings the drawer in from the left, a swipe to the
   left the settings in from the right, in step with the finger; let go past a third of the way (or
   flicked) it opens, otherwise it goes back. The other way takes it away again: a swipe to the left closes
-  the drawer, a swipe to the right anywhere on the settings below their tabs goes back to the list, in
-  step with the finger too, with the list under them from the start, as when they came in. Only a clearly
+  the drawer, a swipe to the right anywhere on the settings below their toolbar goes back to the list (from one of
+  their sections, where its Back goes), in
+  step with the finger too, with the screen it goes back to under them from the start, as when they came in. Only a clearly
   sideways swipe counts (scrolling and pull-to-sync stay as they are), none while entries are chosen, and
   one that starts at the screen's edge stays Android's Back gesture. *Swipes on the list* in *Settings → Appearance* turns them off (on by
   default). The drawer slides in from ☰ too.
@@ -307,19 +308,23 @@ As in the mockups `2a`–`5a`.
 
 ### Settings
 
-In tabs, as on Windows (mockup `5a`). The tabs scroll sideways when they do not fit; an arrow at an end
-shows that more are hidden that way, and a tap on it scrolls there.
+A list of sections, each with its state under its name (when the app locks, whether autofill is on, the services
+and the last sync); a tap opens the section on a screen of its own, and Back returns to the list (from *Sync*
+opened with *Set up sync*, to the entries). Autofill that is off and a sync that went wrong are in the colour of
+an error. The mockup `5a` still shows tabs, as Windows has.
 
-| Tab | Settings |
+| Section | Settings |
 |---|---|
-| General | locking, screenshots and the clipboard (see *Security behaviour*); biometric unlock and how often the master password is asked (stage A3); **Autofill**: whether PswManager is the phone's autofill service, and Android's choice of it (see *Autofill*) |
-| Appearance | theme; download site icons; swipes on the list (#194) |
-| Database | kept in the database file, as on Windows (`spec.md` *Database settings*, #193): first the **master password and key file** (below), then name, description, default user name, history limits (lowering one says how many versions go first), and the **encryption** (cipher and key derivation, with a **Test** that times an unlock on this phone and a warning when it is heavy for a phone). Each change is saved and synced like an edit. The **master password and key file** too, as on Windows: the current master password first, then a new one (typed twice, with the strength, the eye on the first field and the rules for a new master password, #224) and / or a key file chosen in a folder, or a **new key file** the app makes in a folder (as Windows' *New…*), or none. Android's pickers refuse some folders for every app (one named *Data*, say), so a key file is reached through a folder: Android's folder picker (the app then lists its files), or, with **All files access** turned on for PswManager (asked for only here, never needed otherwise; not in the Google Play build, see *Files and folders on the phone*), the app's own view of the phone's folders; the key file stays where it is and only it is read; after a confirmation that other devices will need the new key, a synced database syncs first and goes up at once after. The phone unlocks with the new key file from then on, and the key sealed for fingerprint unlock goes (sealed again at the next unlock with the password). When **another device** changed the key, the sync finds it: in a service it asks as for any file on another key (*Syncing with every connected service*); for the database's own file on the phone the **new key** screen opens by itself, as Windows' dialog does (*Not now* keeps working with the phone's copy, whose changes wait; the toolbar's key and the sync sheet's **Enter the new key…** offer it again): the file is synced with the key given (refused when it does not open it either), and the phone takes it from then on, as on Windows (a copy that says it changed back to a key the phone was moved off is asked for the same way, never followed by itself) |
+| Locking and unlock | locking (see *Security behaviour*); biometric unlock and how often the master password is asked (stage A3) |
+| Autofill | whether PswManager is the phone's autofill service, and Android's choice of it (see *Autofill*) |
 | Sync | the **services**, each with how the database stands there and a sheet of its own, **Connect a service…** and **Sync now**; **Sync this database**; the visible copy's folder, or the database's own file on this phone; how often to check for changes. See *Syncing with every connected service*. Another database is *Use another database…* on the unlock screen |
+| Database | kept in the database file, as on Windows (`spec.md` *Database settings*, #193): first the **master password and key file** (below), then name, description, default user name, history limits (lowering one says how many versions go first), and the **encryption** (cipher and key derivation, with a **Test** that times an unlock on this phone and a warning when it is heavy for a phone). Each change is saved and synced like an edit. The **master password and key file** too, as on Windows: the current master password first, then a new one (typed twice, with the strength, the eye on the first field and the rules for a new master password, #224) and / or a key file chosen in a folder, or a **new key file** the app makes in a folder (as Windows' *New…*), or none. Android's pickers refuse some folders for every app (one named *Data*, say), so a key file is reached through a folder: Android's folder picker (the app then lists its files), or, with **All files access** turned on for PswManager (asked for only here, never needed otherwise; not in the Google Play build, see *Files and folders on the phone*), the app's own view of the phone's folders; the key file stays where it is and only it is read; after a confirmation that other devices will need the new key, a synced database syncs first and goes up at once after. The phone unlocks with the new key file from then on, and the key sealed for fingerprint unlock goes (sealed again at the next unlock with the password). When **another device** changed the key, the sync finds it: in a service it asks as for any file on another key (*Syncing with every connected service*); for the database's own file on the phone the **new key** screen opens by itself, as Windows' dialog does (*Not now* keeps working with the phone's copy, whose changes wait; the toolbar's key and the sync sheet's **Enter the new key…** offer it again): the file is synced with the key given (refused when it does not open it either), and the phone takes it from then on, as on Windows (a copy that says it changed back to a key the phone was moved off is asked for the same way, never followed by itself) |
+| Appearance | theme; download site icons; swipes on the list (#194) |
+| Clipboard and screenshots | clearing the clipboard, screenshots (see *Security behaviour*) |
 | Modules | the **cloud stores** and the **autofill categories** (logins, cards), each with its switch, its label and hint from the core's registry (#412); see *Modules*. A folder and a document are how the app reaches a file at all and cannot be turned off; a connected store stays on (its switch disabled, with why) until it is disconnected. The import and export formats are not offered: turning one off only loses a feature |
 | About | version; database format (KDBX 4.1); a link to the GitHub repository, opened in the browser |
 
-The phone's own settings belong to this phone; they are not synced with the PC (the Database tab's are the file's). Their names, defaults and limits are the
+The phone's own settings belong to this phone; they are not synced with the PC (the Database section's are the file's). Their names, defaults and limits are the
 PC's where both have one (`crates/core/src/settings.rs`). The screen opens from the toolbar's ⚙ (and a swipe to the left on the list).
 
 ## Security behaviour
@@ -344,7 +349,7 @@ PC's where both have one (`crates/core/src/settings.rs`). The screen opens from 
   the app next starts). It keeps no secret, only a random token the copy carries in its description: with the
   app in front, only a clip with that token is cleared; in the background, whatever is there, as the app's
   own clearing does then.
-- **Screens are not captured** unless *Allow screenshots* (Settings, General; off by default, #192) is on:
+- **Screens are not captured** unless *Allow screenshots* (Settings, Clipboard and screenshots; off by default, #192) is on:
   `FLAG_SECURE`, so screenshots and screen recording show nothing and the recent-apps thumbnail is blank.
   The switch applies at once to the app's window and to every screen opened after it, the credential
   provider's included; it is kept per phone, not in the database.
@@ -437,7 +442,7 @@ of other apps and of pages in browsers offer the entries for them, under the fie
 row, as the phone shows autofill).
 
 - **Turning it on:** the phone keeps one autofill service, chosen in Android's settings. *Settings →
-  General → Autofill* says whether PswManager is it and opens Android's choice. Chrome fills through it
+  Autofill* says whether PswManager is it and opens Android's choice. Chrome fills through it
   only with *Autofill using another service* on in its own settings; other browsers as they do.
 - **The fields:** a screen's user name and password fields, by what they say they are (autofill hints,
   a page's `type`, the input type), else by words in their id or hint (*user*, *login*, *email*,
@@ -657,11 +662,11 @@ As in `spec.md` *Modules*: import and export formats, cloud stores, icon packs a
 are in-tree optional modules behind registries in the shared core (#412). The registries route the
 existing code; the Tools sheets (*Import from a file*, *Export to a file*) and *Settings → Modules* render
 from them (a `Module` carrying its label and hint — the single source, no copy in the frontend), and
-the first run and the Sync tab leave out a store turned off (their longer texts, naming the app's folder
+the first run and the Sync section leave out a store turned off (their longer texts, naming the app's folder
 in each store, are the phone's own); and a per-device `disabledModules` setting, switched in *Settings → Modules* (the cloud
 stores and the autofill categories), turns a module off. A folder and a document cannot be turned off,
 nor a connected store (the core refuses the setting). Disabled means absent: a store that is off is not offered
-in the first run or the Sync tab, and the backend refuses it before any sign-in; a file whose importer
+in the first run or the Sync section, and the backend refuses it before any sign-in; a file whose importer
 is off, or an export to a format that is off, is refused with that said; nothing new links to a store that is off, and a
 database synced there pauses, local-only, until the store is turned back on or disconnected, its
 status saying the store is turned off and that changes wait here (never "Synced"); the router reads the

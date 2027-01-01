@@ -710,57 +710,6 @@ button.tag-offer {
   padding: 4px 12px;
 }
 
-.tabs {
-  display: flex;
-  gap: 4px;
-  overflow-x: auto;
-  margin: 8px -16px 0;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--color-neutral-300);
-}
-
-/* Arrows over the tabs' ends where more tabs are hidden that way. */
-.tabs-box {
-  position: relative;
-}
-
-button.tabs-more {
-  position: absolute;
-  top: 8px;
-  bottom: 1px;
-  padding: 0 10px;
-  background: var(--color-bg);
-  color: var(--color-accent-700);
-}
-
-button.tabs-more[hidden] {
-  display: none;
-}
-
-button.tabs-more.left {
-  left: -16px;
-  box-shadow: 8px 0 8px var(--color-bg);
-}
-
-button.tabs-more.right {
-  right: -16px;
-  box-shadow: -8px 0 8px var(--color-bg);
-}
-
-.tabs button.tab {
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  color: var(--color-neutral-700);
-  font-weight: 600;
-  padding: 10px 12px 8px;
-}
-
-.tabs button.tab.chosen {
-  color: var(--color-accent-700);
-  border-bottom-color: var(--color-accent);
-}
-
 .setting {
   display: flex;
   align-items: center;
@@ -789,6 +738,19 @@ button.tabs-more.right {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* A section in the settings' list: its icon, its name over its state, an arrow. */
+.setting.row.section {
+  gap: 16px;
+  min-height: 68px;
+}
+
+.setting.row.section svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  color: var(--color-neutral-700);
 }
 
 /* How the database stands in a service: a dot, and its words in the same colour. */

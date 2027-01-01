@@ -387,7 +387,7 @@ old database and signs out of its store; the old database's file stays where it 
 
 **It locks by itself:**
 
-| When | Default | Setting (*Settings → General → Locking*) |
+| When | Default | Setting (*Settings → Locking and unlock*) |
 |---|---|---|
 | after you leave the app | 30 seconds | *In the background*: at once, 30 s, 1 min, 5 min or never |
 | when the screen turns off | at once | *When the screen turns off* |
@@ -560,7 +560,7 @@ background, so the phone does not sync on its own while it is closed.
 
 **Set it up once:**
 
-1. *Settings → General → Autofill* says whether PswManager fills in passwords, and opens Android's choice:
+1. *Settings → Autofill* says whether PswManager fills in passwords, and opens Android's choice:
    pick **PswManager**.
 2. **Chrome** fills through it only with *Autofill using another service* on in Chrome's own
    settings. Other browsers do it by themselves.
@@ -637,23 +637,26 @@ screens, never in a web page or another app.
 
 ## 11. Settings
 
-**⚙** in the toolbar, or a swipe to the left on the list. The tabs scroll sideways if they don't fit.
+**⚙** in the toolbar, or a swipe to the left on the list. Each section says how it is set; tap one to open it, and Back returns to
+the sections.
 
-| Tab | What you set there |
+| Section | What you set there |
 |---|---|
-| **General** | **Locking** (in the background, screen off, without a touch); **Unlock** (*Unlock with fingerprint*, how often the master password is asked: 1 to 90 days); **Autofill**; **Screen** (*Allow screenshots*); **Clipboard** (*Clear after copying*: 5 to 120 seconds) |
-| **Appearance** | theme (as the phone, light or dark), *Download site icons*, *Swipes on the list* |
-| **Database** | the master password and key file, the database's name and description, the default user name, how much history to keep, the encryption (with a **Test** of how long an unlock takes on this phone) |
+| **Locking and unlock** | **Locking** (in the background, screen off, without a touch); **Unlock** (*Unlock with fingerprint*, how often the master password is asked: 1 to 90 days) |
+| **Autofill** | whether PswManager fills in passwords, and Android's choice of it |
 | **Sync** | the services and how the database stands in each, *Connect a service…*, *Sync now*, *Sync this database*, the visible copy's folder, *Check for changes* |
+| **Database** | the master password and key file, the database's name and description, the default user name, how much history to keep, the encryption (with a **Test** of how long an unlock takes on this phone) |
+| **Appearance** | theme (as the phone, light or dark), *Download site icons*, *Swipes on the list* |
+| **Clipboard and screenshots** | *Allow screenshots*, *Clear after copying* (5 to 120 seconds) |
 | **Modules** | **Stores**: turn off a cloud store you don't use (it is no longer offered); a connected one stays on until you disconnect it. **Autofill categories**: *Logins* and *Cards*, each on or off |
 | **About** | the version, the GitHub repository |
 
-- What is on the **Database** tab is kept inside the database file, so the PC and KeePassXC see it too.
-  The other tabs belong to this phone only.
+- What is in the **Database** section is kept inside the database file, so the PC and KeePassXC see it too.
+  The other sections belong to this phone only.
 - **Screenshots** are blocked unless you turn on *Allow screenshots*: screenshots and screen recordings
   show nothing, and the app's preview among the recent apps is blank. The camera screen is never
   captured.
-- **Changing the master password or key file** (*Database* tab): type the current password, then the new
+- **Changing the master password or key file** (*Database* section): type the current password, then the new
   one twice, and/or choose a key file (or let the app make a **New key file…**). Other devices need the new
   key from then on; the fingerprint is set up again at the next unlock with the password.
 - **Site icons** come straight from each site, only by its name, never through another service.
@@ -662,7 +665,7 @@ screens, never in a web page or another app.
 
 | Problem | Answer |
 |---|---|
-| No suggestions in a login field | Check *Settings → General → Autofill*. In Chrome, turn on *Autofill using another service*. Some apps block autofill: copy and paste then. |
+| No suggestions in a login field | Check *Settings → Autofill*. In Chrome, turn on *Autofill using another service*. Some apps block autofill: copy and paste then. |
 | Nothing is offered on a plain `http://` page | On purpose: unencrypted pages get nothing. |
 | An app's entry is not offered | It may not be linked to the app yet: use *Choose an entry in PswManager…* once. If the entry keeps another maker's certificate for that app, it is not offered at all. |
 | The fingerprint button is gone | A new fingerprint or face was added, or 14 days have passed. Unlock once with the master password. |
