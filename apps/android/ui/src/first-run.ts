@@ -2,12 +2,16 @@ import { busyButton, button, el, errorLine } from '../../../../src/dom'
 import { input, showHide, strengthMeter } from '../../../../src/editor-parts'
 import { masterPasswordProblem, masterRulesTip } from '../../../../src/master-password'
 import { api, type Cloud, type CloudFile, type Picked, type Status } from './api'
-import { app, backBar, iconButton, screen, show, snack } from './page'
+import { app, backBar, iconButton, screen, sheet, show, snack } from './page'
 import { phoneDatabase, phoneFolder } from './phone-files'
 import { clouds, filesIn, signIn, STORES } from './sync'
 import { unlockScreen } from './unlock'
 
 // First run: choosing the database (a cloud store, a local file) or creating one.
+
+/** A choice of the first screen: its name, and what it is for. */
+const card = (label: string, hint: string, chosen: () => void) =>
+  el('button', { type: 'button', className: 'card', onclick: chosen }, label, el('small', {}, hint))
 
 export function chooseScreen() {
   const error = errorLine()
@@ -19,17 +23,36 @@ export function chooseScreen() {
   // Android's file picker, or the phone's folders browsed here (#207).
   const local = busyButton('Open a local file', 'A .kdbx on this phone or an SD card', async () =>
     opened(await phoneDatabase('Where the database is', api.openDatabaseAt, api.openLocalFile)), error.show, 'card')
+  local.append(el('small', {}, 'A .kdbx on this phone, on an SD card or in a folder another app syncs.'))
   show([
     el('p', { className: 'muted' }, 'First run'),
     el('h1', {}, 'Choose your database'),
     el('p', {}, 'PswManager opens one KeePass (KDBX 4) file. The same file opens in PswManager on Windows and in KeePassXC.'),
-    ...clouds().map((cloud) => el('button', { type: 'button', className: 'card', onclick: () => void cloudScreen(cloud) }, `Sync with ${STORES[cloud].name}`,
-      el('small', {}, `${cloud === 'webdav' ? 'Connect' : 'Sign in'} once. The file lives in ${STORES[cloud].folder}; a working copy stays on this phone.`))),
+    ...(clouds().length ? [card('Sync with a service', `The database is already ${servicePlaces()}.`, serviceSheet)] : []),
     local,
-    el('button', { type: 'button', className: 'card', onclick: () => newDatabaseScreen() }, 'Create a new database',
-      el('small', {}, 'With a master password; it goes to a cloud store or a folder on this phone. More services can be connected later.')),
-    el('p', { className: 'muted' }, 'A local file is picked with Android’s file picker; it can be anywhere the picker reaches, also a folder another app syncs.'),
+    card('Create a new database', 'With a master password; it goes to a cloud store or a folder on this phone. More services can be connected later.', newDatabaseScreen),
     error.line,
+  ])
+}
+
+/** Where the services offered keep a database, as a sentence ends with it. */
+function servicePlaces(): string {
+  const stores = clouds().filter((cloud) => cloud !== 'webdav').map((cloud) => STORES[cloud].name)
+  return [...(stores.length ? [`in ${stores.join(', ')}`] : []), ...(clouds().includes('webdav') ? ['on a WebDAV server'] : [])].join(' or ')
+}
+
+/** Asks which service the database is in. */
+function serviceSheet() {
+  sheet((close) => [
+    el('b', {}, 'Sync with a service'),
+    el('p', { className: 'muted' }, 'A working copy stays on this phone. More services can be connected later.'),
+    ...clouds().map((cloud) => {
+      const { name, folder } = STORES[cloud]
+      const choice = button(name, `Sync with ${name}`, () => (close(), void cloudScreen(cloud)), 'item store')
+      choice.append(el('small', {}, cloud === 'webdav' ? 'A folder on your server (a NAS, say)' : folder))
+      return choice
+    }),
+    button('Cancel', 'Cancel', close, 'link'),
   ])
 }
 

@@ -124,8 +124,8 @@ The screens in the mockups `1a`–`1d`:
 
 More services can be connected later, in *Settings → Sync*.
 
-1. **Choose your database:** *Sync with Dropbox*, *Sync with OneDrive*, *Sync with Google Drive* (stage A4),
-   *Sync with WebDAV*, *Open a local file*, or **Create a new database** (#146): a name and a master password (twice, with the
+1. **Choose your database:** *Sync with a service* (a sheet then asks which: Dropbox, OneDrive, Google Drive
+   or WebDAV, each with the folder its files are in), *Open a local file*, or **Create a new database** (#146): a name and a master password (twice, with the
    strength indicator, the eye and the rules for a new master password of `spec.md`, #224; a key file can be added later on Windows), made by the core as on Windows, then where it
    lives: uploaded to a cloud store's app folder as a new file (with a visible copy in a folder on the phone,
    synced from the start), or a new local file in a folder on the phone. A file of the same name already there

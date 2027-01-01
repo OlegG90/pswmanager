@@ -409,6 +409,19 @@ main.list-screen {
   padding: 12px 4px;
 }
 
+/* A service the first run offers, over where its files are. */
+.sheet button.store {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--color-neutral-300);
+  border-radius: 0;
+  font-weight: 600;
+}
+
+.sheet button.store small {
+  font-weight: 400;
+}
+
 /* A source or a format in the import and export sheets: its button, as the
    sheets' main ones, and what it reads or carries below it (#353, #412). */
 .sheet .choice small {

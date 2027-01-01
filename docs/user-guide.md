@@ -340,7 +340,7 @@ The app needs Android 10 or newer. It is not on Google Play.
 
 | Choice | When to use it |
 |---|---|
-| **Sync with Dropbox / OneDrive / Google Drive** | Your database is already in that store (e.g. the PC put it there). Sign in in the browser, then pick the file. |
+| **Sync with a service** | Your database is already in Dropbox, OneDrive, Google Drive or on a WebDAV server (e.g. the PC put it there). Choose the service, sign in in the browser (for WebDAV, type the address and your login), then pick the file. |
 | **Open a local file** | A `.kdbx` on the phone, on an SD card, or in a folder another app syncs (Syncthing, say). |
 | **Create a new database** | You are starting from scratch. |
 
