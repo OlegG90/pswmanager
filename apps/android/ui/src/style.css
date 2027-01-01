@@ -262,6 +262,12 @@ main.list-screen {
   border: 0;
 }
 
+/* Over a search's matches outside the group or tag. */
+.entries .heading {
+  min-height: 0;
+  padding: 0;
+}
+
 /* A row the search does not match. */
 .entries li[hidden] {
   display: none;
@@ -1334,7 +1340,7 @@ button.wide[hidden] {
 /* A tap shows: the system's highlight is off (body). Last, to win over the
    buttons' own backgrounds. */
 button:active:not(:disabled),
-.entries li:not(.empty):active,
+.entries li:not(.empty, .heading):active,
 .status:active {
   background: var(--color-accent-100);
 }
