@@ -842,13 +842,22 @@ fn key_file_xml(data: &[u8; 32]) -> Zeroizing<String> {
     xml
 }
 
+/// How [Vault::create] encrypts.
+#[cfg(not(test))]
+const NEW_ENCRYPTION: encryption::Encryption = encryption::DEFAULT;
+/// Cheap in this crate's tests: they make, open and save many databases, and
+/// the default's 64 MiB of Argon2 each time took most of their time. The app's
+/// own value is checked in tests/new_database.rs, which is built without it.
+#[cfg(test)]
+const NEW_ENCRYPTION: encryption::Encryption = encryption::Encryption { iterations: 2, memory: 1 << 20, ..encryption::DEFAULT };
+
 /// What a new database is made with: KDBX 4.1, ChaCha20 for protected
-/// values, and [encryption::DEFAULT].
+/// values, and [NEW_ENCRYPTION].
 fn new_database_config() -> keepass::config::DatabaseConfig {
     use keepass::config::{DatabaseConfig, DatabaseVersion};
     let mut config = DatabaseConfig::default();
     config.version = DatabaseVersion::KDB4(1);
-    encryption::apply(&mut config, &encryption::DEFAULT).expect("the defaults are within bounds");
+    encryption::apply(&mut config, &NEW_ENCRYPTION).expect("the defaults are within bounds");
     config
 }
 
@@ -917,7 +926,8 @@ pub mod tests {
     /// keepass 0.18.6 decrypts protected values in document order (sseemayer/keepass-rs#407), so
     /// every field, current and in history, reads as in `sic2kdbx.kdbx`, the same export in
     /// KeePass's order. The two files were made separately, so only fields are compared, not UUIDs
-    /// or times.
+    /// or times. `unordered.kdbx` also keeps the converter's own key derivation (Argon2, 64 MiB);
+    /// the other one's is made cheap for the tests.
     #[test]
     fn reads_a_file_with_its_elements_out_of_order() {
         // Each entry's fields (value and whether it is protected) and those of its history, by title.
