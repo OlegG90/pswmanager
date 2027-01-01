@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry } from './api'
-import { expiry, search, tagCounts, UNTAGGED, type Filter } from './search'
+import { ALL, expiry, search, searchElsewhere, tagCounts, UNTAGGED, type Filter } from './search'
 
 const entry = (title: string, more: Partial<Entry> = {}): Entry => ({
   id: title,
@@ -67,6 +67,19 @@ describe('search', () => {
   it('narrows to a tag among the entries in use', () => {
     expect(titles(search(entries, '', { kind: 'tag', tag: 'work' }))).toEqual(['Mail', 'Bank'])
     expect(titles(search(entries, 'bank', { kind: 'tag', tag: 'work' }))).toEqual(['Bank'])
+  })
+
+  it('finds the other matches in use outside the group or tag', () => {
+    const elsewhere = (query: string, filter: Filter) => titles(searchElsewhere(entries, query, filter, NOW))
+    expect(elsewhere('bank', group('favorites'))).toEqual(['Bank'])
+    // Those the group shows itself are not told twice; templates and the trash never are.
+    expect(elsewhere('example', group('favorites'))).toEqual(['Bank'])
+    expect(elsewhere('o', { kind: 'tag', tag: 'home' })).toEqual(['Mail', 'Bank', 'Router'])
+    expect(elsewhere('r', UNTAGGED)).toEqual(['Mail', 'Bank'])
+    expect(elsewhere('bank', ALL)).toEqual([])
+    expect(elsewhere('bank', group('templates'))).toEqual([])
+    expect(elsewhere('bank', group('trash'))).toEqual([])
+    expect(elsewhere('  ', group('favorites'))).toEqual([])
   })
 
   it('shows entries without user tags, excluding templates and trash', () => {

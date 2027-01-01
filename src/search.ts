@@ -84,6 +84,19 @@ export function search(entries: Entry[], query: string, filter: Filter = ALL, no
   })
 }
 
+/** The entries in use that `filter` leaves out. None for the templates and
+ *  the trash, which are no part of All. */
+export function outside(entries: Entry[], filter: Filter, now = Date.now()): Entry[] {
+  if (sameFilter(filter, TEMPLATES) || sameFilter(filter, TRASH)) return []
+  return entries.filter((e) => inFilter(e, ALL, now) && !inFilter(e, filter, now))
+}
+
+/** What else matches `query` while a search stays within `filter`, so that an
+ *  entry outside the group or tag is not taken for missing. None without a query. */
+export function searchElsewhere(entries: Entry[], query: string, filter: Filter, now = Date.now()): Entry[] {
+  return query.trim() ? search(outside(entries, filter, now), query, ALL, now) : []
+}
+
 /** Every tag of the entries in use with how many have it, sorted; not the star. */
 export function tagCounts(entries: Entry[]): [string, number][] {
   const counts = new Map<string, number>()

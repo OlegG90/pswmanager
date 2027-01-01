@@ -172,7 +172,9 @@ As in the mockups `2a`–`5a`.
 - **List**, laid out as in Keepass2Android: a toolbar on top (☰ for the drawer, the group or tag shown,
   *Sync now*, *Tools*, *Settings*, *Lock*), the entries with their icons, and floating buttons at the
   bottom right: **search** (the search field takes the toolbar's place; Back or ← closes it and clears it;
-  search as on Windows: title, user name, URL, tags, notes, within the chosen group or tag) and, from
+  search as on Windows: title, user name, URL, tags, notes, within the chosen group or tag; the other entries that
+  match are listed under those, below *In other entries* with their count, so one outside the group is not taken for
+  missing. With no match in the group itself the list says so, naming it. *Templates* and *Trash* are searched alone) and, from
   stage A2, **+** under it for a new entry (in *Templates*, a new template; see *Templates*). The sync status line stays at the bottom; only the entries scroll. Pull
   down to sync. Syncing by hand (*Sync now* here, in the sync sheet and in *Settings → Sync*, and the pull)
   needs a connected service: without one *Sync now* looks disabled and, tapped, says sync is set up in
@@ -271,8 +273,8 @@ As in the mockups `2a`–`5a`.
   says (#279), or with the **camera** (#280); a sheet asks which. Showing a password or TOTP secret is the eye, a field's *protected* switch a padlock (closed when protected), as in the entry view. A full screen, each label above its field; the toolbar has ← (cancel; it asks before discarding changes,
   as Back does) and ✓ (save, then the entry is shown). A new blank entry is in the top group, with the
   database's default user name; one from a template as *Templates* says. Saved, the entry is listed: when
-  the group or tag chosen, or the search, leaves it out, the list goes back to *All* (a template to
-  *Templates*) without the search, as on Windows. Delete moves an entry to the recycle bin after a
+  the group or tag chosen, or the search (its *other entries* too), leaves it out, the list goes back to *All* (a template to
+  *Templates*) without the search. Delete moves an entry to the recycle bin after a
   confirmation.
 - **Templates**: as on Windows (`spec.md` *Groups and tags*, *Templates*). The drawer's *Templates*
   lists the database's templates (KeePass's templates group); one opens as any entry, its empty fields
