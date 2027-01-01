@@ -1,4 +1,4 @@
-import type { Settings, SyncOverview } from './api'
+import type { AutofillStatus, Settings, SyncOverview } from './api'
 import type { IconName } from './icons'
 
 // The settings' sections, and what the list of them says of each.
@@ -16,12 +16,6 @@ export const SECTIONS: { section: Section; label: string; icon: IconName }[] = [
   { section: 'modules', label: 'Modules', icon: 'tools' },
   { section: 'about', label: 'About', icon: 'shieldCheck' },
 ]
-
-/** Whether PswManager is the phone's autofill service. */
-export interface AutofillStatus {
-  supported: boolean
-  enabled: boolean
-}
 
 /** What the sections' states are told from; `autofill` null until it is read. */
 export interface Standing {
@@ -52,11 +46,13 @@ function autofillState(status: AutofillStatus | null): SectionState {
 }
 
 function syncState({ overview, syncLine, syncProblem }: Standing): SectionState {
-  if (!overview?.services.length) return { text: 'No service connected' }
-  if (overview.syncOff) return { text: 'Off for this database' }
-  // A problem names its service itself.
-  if (syncProblem) return { text: syncLine, bad: true }
-  return { text: [overview.services.map((s) => s.title).join(', '), syncLine].filter(Boolean).join(' · ') }
+  const services = overview?.services ?? []
+  if (services.length && overview?.syncOff) return { text: 'Off for this database' }
+  // A problem names its service, or the database's own file, itself; the line
+  // is empty once what it told of is gone (a service disconnected, say).
+  if (syncProblem && syncLine) return { text: syncLine, bad: true }
+  if (!services.length) return { text: 'No service connected' }
+  return { text: [services.map((s) => s.title).join(', '), syncLine].filter(Boolean).join(' · ') }
 }
 
 /** What the list says under a section's name. */

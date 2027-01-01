@@ -42,6 +42,11 @@ describe('the settings list', () => {
     expect(sectionState('sync', standing({ overview: overview(['Dropbox']), syncLine: 'Dropbox: sign in again', syncProblem: true }))).toEqual({ text: 'Dropbox: sign in again', bad: true })
   })
 
+  it('tells of a problem with the database’s own file, and of none once it is gone', () => {
+    expect(sectionState('sync', standing({ overview: overview([]), syncLine: 'base.kdbx: not found', syncProblem: true }))).toEqual({ text: 'base.kdbx: not found', bad: true })
+    expect(sectionState('sync', standing({ overview: overview(['WebDAV']), syncLine: '', syncProblem: true }))).toEqual({ text: 'WebDAV' })
+  })
+
   it('counts the modules turned off', () => {
     expect(text('modules', { settings: { ...settings, disabledModules: ['stores:dropbox', 'fillers:card'] } })).toBe('Services and autofill categories · 2 off')
   })

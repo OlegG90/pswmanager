@@ -309,7 +309,7 @@ As in the mockups `2a`–`5a`.
 ### Settings
 
 A list of sections, each with its state under its name (when the app locks, whether autofill is on, the services
-and the last sync); a tap opens the section on a screen of its own, and Back returns to the list (from *Sync*
+and the last sync), or what it holds; a tap opens the section on a screen of its own, and Back returns to the list (from *Sync*
 opened with *Set up sync*, to the entries). Autofill that is off and a sync that went wrong are in the colour of
 an error. The mockup `5a` still shows tabs, as Windows has.
 

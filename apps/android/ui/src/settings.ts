@@ -5,12 +5,12 @@ import { busyButton, button, el, errorLine } from '../../../../src/dom'
 import { input, showHide, strengthMeter } from '../../../../src/editor-parts'
 import { formatSize } from '../../../../src/entry-text'
 import { masterPasswordProblem, masterRulesTip } from '../../../../src/master-password'
-import { api, type Settings } from './api'
+import { api, type AutofillStatus, type Settings } from './api'
 import { svgIcon } from './icons'
 import { app, applySettings, confirmSheet, backBar, overlay, screen, screens, sheet, show, snack } from './page'
 import { keyFileChooser } from './phone-files'
-import { servicesTab } from './services'
-import { type AutofillStatus, type Section, SECTIONS, sectionState } from './settings-sections'
+import { servicesSection } from './services'
+import { type Section, SECTIONS, sectionState } from './settings-sections'
 import { slide, type Sliding, swipes } from './slides'
 
 // The settings: the list of their sections, a screen for each, and the screens
@@ -396,7 +396,7 @@ function sectionNodes(which: Exclude<Section, 'database' | 'modules'>, s: Settin
       ]
     case 'sync':
       return [
-        ...servicesTab(redraw, choice('Check for changes', 'While the app is in front and unlocked', 'syncEveryMinutes', s.syncEveryMinutes, minutes('Off'))),
+        ...servicesSection(redraw, choice('Check for changes', 'While the app is in front and unlocked', 'syncEveryMinutes', s.syncEveryMinutes, minutes('Off'))),
         el('p', { className: 'muted' }, 'To use another database, lock this one and choose “Use another database…”: its files stay where they are.'),
       ]
     case 'about':

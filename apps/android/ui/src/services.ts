@@ -250,7 +250,7 @@ function phoneRow(done: () => void): Node[] {
 }
 
 /** Settings › Sync, but for how often to check; `redraw` shows it again. */
-export function servicesTab(redraw: () => void, check: Node): Node[] {
+export function servicesSection(redraw: () => void, check: Node): Node[] {
   const again = () => void api.syncStatus().then((overview) => ((app.overview = overview), redraw()), (e) => snack(String(e)))
   const { overview } = app
   const box = el('input', { type: 'checkbox', checked: !overview?.syncOff })

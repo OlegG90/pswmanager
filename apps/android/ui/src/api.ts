@@ -121,6 +121,12 @@ export interface Settings {
   version: string
 }
 
+/** Whether PswManager is the phone's autofill service. */
+export interface AutofillStatus {
+  supported: boolean
+  enabled: boolean
+}
+
 /** The key file a database is to have after a key change. */
 export type NewKeyFile = { kind: 'keep' } | { kind: 'none' } | { kind: 'picked'; uri: string; name: string }
 
@@ -179,7 +185,7 @@ export const api = {
   settings: () => invoke<Settings>('settings'),
   setSetting: (name: string, value: unknown) => invoke<Settings>('set_setting', { name, value }),
   /** Whether the phone can autofill, and whether PswManager is its autofill service (#236). */
-  autofillStatus: () => invoke<{ supported: boolean; enabled: boolean }>('autofill_status'),
+  autofillStatus: () => invoke<AutofillStatus>('autofill_status'),
   /** Opens Android's choice of autofill service, with PswManager offered. */
   chooseAutofill: () => invoke<void>('choose_autofill'),
   stayUnlocked: () => invoke<void>('stay_unlocked'),
