@@ -106,31 +106,54 @@ export async function chooseFileAgain() {
   }
 }
 
-/** The toolbar's Sync now; without a service it looks disabled and, tapped, says
- *  where sync is set up. */
-export function syncButton(started: () => void) {
-  const notSetUp = 'Sync is not set up: Settings → Sync'
-  const on = app.linked()
-  const b = iconButton('sync', on ? 'Sync now' : notSetUp, () => {
-    if (!on) return snack(notSetUp)
+/** The toolbar's Sync now; without a service it opens where one is connected (`setUp`). */
+export function syncButton(started: () => void, setUp: () => void) {
+  if (!app.linked()) return iconButton('sync', 'Set up sync', setUp)
+  return iconButton('sync', 'Sync now', () => {
     started()
     void api.syncNow()
   })
-  if (!on) b.setAttribute('aria-disabled', 'true')
-  return b
 }
 
-/** Pulling the list down from its top syncs, with a service connected. */
+/** How far the list is pulled down to sync (px). */
+const PULL = 80
+
+/** Pulling the list down from its top syncs, with a service connected; a line
+ *  coming in over the list says so meanwhile. */
 export function pullToSync(scroll: HTMLElement, started: () => void) {
-  let from: number | null = null
-  scroll.addEventListener('touchstart', (e) => (from = app.linked() && scroll.scrollTop === 0 ? e.touches[0].clientY : null), { passive: true })
-  scroll.addEventListener('touchend', (e) => {
-    if (from !== null && e.changedTouches[0].clientY - from > 80) {
-      started()
-      void api.syncNow()
-    }
+  const hint = el('div', { className: 'pull-hint', hidden: true, ariaHidden: 'true' })
+  scroll.prepend(hint)
+  let from: { x: number; y: number } | null = null
+  /** How far down the finger is; 0 for a sideways swipe, or once the list has scrolled. */
+  const pulled = ({ clientX, clientY }: Touch) => {
+    if (!from || scroll.scrollTop > 0) return 0
+    const down = clientY - from.y
+    return down > Math.abs(clientX - from.x) ? down : 0
+  }
+  const end = () => {
     from = null
+    hint.hidden = true
+  }
+  scroll.addEventListener('touchstart', (e) => {
+    end()
+    const { clientX: x, clientY: y } = e.touches[0]
+    if (e.touches.length === 1 && app.linked() && scroll.scrollTop === 0) from = { x, y }
+  }, { passive: true })
+  scroll.addEventListener('touchmove', (e) => {
+    const down = pulled(e.touches[0])
+    hint.hidden = !down
+    hint.style.height = `${Math.min(down, PULL) / 2}px`
+    hint.textContent = down > PULL ? 'Release to sync' : 'Pull down to sync'
+    hint.classList.toggle('ready', down > PULL)
+  }, { passive: true })
+  scroll.addEventListener('touchend', (e) => {
+    const sync = pulled(e.changedTouches[0]) > PULL
+    end()
+    if (!sync) return
+    started()
+    void api.syncNow()
   })
+  scroll.addEventListener('touchcancel', end)
 }
 
 /** What a sync did: kept, then the screen shown answers it. */

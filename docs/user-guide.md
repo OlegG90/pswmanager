@@ -340,7 +340,7 @@ The app needs Android 10 or newer. It is not on Google Play.
 
 | Choice | When to use it |
 |---|---|
-| **Sync with Dropbox / OneDrive / Google Drive** | Your database is already in that store (e.g. the PC put it there). Sign in in the browser, then pick the file. |
+| **Sync with a service** | Your database is already in Dropbox, OneDrive, Google Drive or on a WebDAV server (e.g. the PC put it there). Choose the service, sign in in the browser (for WebDAV, type the address and your login), then pick the file. |
 | **Open a local file** | A `.kdbx` on the phone, on an SD card, or in a folder another app syncs (Syncthing, say). |
 | **Create a new database** | You are starting from scratch. |
 
@@ -412,7 +412,8 @@ Locked, the app forgets everything it decrypted; only the encrypted file is left
 - **Search** looks in titles, user names, web addresses, tags and notes — never in passwords — within the
   group or tag shown. Matches outside it are listed below, under **In other entries** (not while you search
   *Templates* or *Trash*). Back or ← closes it.
-- **Pull down** the list to sync.
+- **Pull down** the list to sync, and let go when it says *Release to sync*.
+- With no service connected, **Sync now** in the toolbar becomes **Set up sync**: it opens *Settings → Sync*, where you connect one.
 
 ### Groups and tags (☰)
 
@@ -425,6 +426,8 @@ Locked, the app forgets everything it decrypted; only the encrypted file is left
 | Passkey | entries with a passkey |
 | Templates | patterns for new entries |
 | Trash | deleted entries |
+
+*Expired*, *2FA* and *Passkey* are listed only when they have entries.
 
 Under the groups: **Untagged** (entries with no tags) and your **tags**, each with how many entries it
 has. The app's version is at the bottom.

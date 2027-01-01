@@ -40,8 +40,9 @@ export function overlay(node: HTMLElement, closed: () => void = () => {}): () =>
 }
 
 let snackTimer = 0
-/** A short message at the bottom; with `undo`, a button that takes back what
- *  it tells of, for longer and until another screen comes. */
+/** A message at the bottom, for as long as it takes to read: 3 s, a long one (an
+ *  error, often) up to 10 s. With `undo`, a button that takes back what it tells
+ *  of, for 7 s at least and until another screen comes. */
 export function snack(text: string, undo?: () => void) {
   const take = undo && button('Undo', 'Undo', () => {
     snackbar.hidden = true
@@ -50,7 +51,8 @@ export function snack(text: string, undo?: () => void) {
   snackbar.replaceChildren(el('span', {}, text), ...(take ? [take] : []))
   snackbar.hidden = false
   clearTimeout(snackTimer)
-  snackTimer = window.setTimeout(() => (snackbar.hidden = true), undo ? 7000 : 3000)
+  const reading = Math.min(10_000, text.length * 100)
+  snackTimer = window.setTimeout(() => (snackbar.hidden = true), Math.max(undo ? 7000 : 3000, reading))
 }
 
 /** A panel from the bottom; `fill` gets what closes it. */

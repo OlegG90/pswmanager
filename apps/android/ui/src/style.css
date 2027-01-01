@@ -117,9 +117,7 @@ button {
   padding: 10px 16px;
 }
 
-/* Looks disabled but still tapped, to say why (the toolbar's Sync now). */
-button:disabled,
-button[aria-disabled='true'] {
+button:disabled {
   opacity: 0.5;
 }
 
@@ -152,8 +150,10 @@ button.above-list:not([hidden]) {
   margin-top: 16px;
 }
 
+/* As wide as it is high: a whole target for a finger. */
 button.icon {
   border: 0;
+  width: 44px;
   font-size: 22px;
   padding: 10px;
 }
@@ -180,10 +180,20 @@ button.card {
   margin-top: 16px;
 }
 
+/* No gap: the buttons' own room keeps their icons apart. */
 .bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+}
+
+/* That room sticks out at both ends: the icons line up with what is under them. */
+header.bar {
+  margin: 0 -4px;
+}
+
+/* The settings' Back while a swipe brings them in: a button's place. */
+.bar > span.icon {
+  width: 44px;
 }
 
 .bar[hidden] {
@@ -214,6 +224,24 @@ main.list-screen {
   overflow-y: auto;
   margin: 8px -16px 0;
   padding: 0 16px;
+}
+
+/* Over the list while it is pulled down: what letting go does. */
+.pull-hint {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--color-neutral-700);
+}
+
+.pull-hint.ready {
+  color: var(--color-accent-700);
+}
+
+.pull-hint[hidden] {
+  display: none;
 }
 
 .status {
@@ -363,6 +391,11 @@ main.list-screen {
   margin-left: -12px;
 }
 
+/* In line with the toolbar's last icon. */
+.line button.line-action:last-child {
+  margin-right: -4px;
+}
+
 .sheet .sheet-body {
   display: flex;
   flex-direction: column;
@@ -374,6 +407,19 @@ main.list-screen {
   text-align: left;
   color: var(--color-text);
   padding: 12px 4px;
+}
+
+/* A service the first run offers, over where its files are. */
+.sheet button.store {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--color-neutral-300);
+  border-radius: 0;
+  font-weight: 600;
+}
+
+.sheet button.store small {
+  font-weight: 400;
 }
 
 /* A source or a format in the import and export sheets: its button, as the
@@ -1224,6 +1270,7 @@ button.chip.icon.state[aria-pressed="true"] {
 }
 
 button.fingerprint {
+  width: 48px;
   padding: 8px;
 }
 
