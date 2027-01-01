@@ -1287,7 +1287,8 @@ with code 2.
   (the Cargo profile `fast`: no LTO, incremental) is for trying a change on the PC and is never released.
 - **CI:** GitHub Actions builds `pswm.exe` for **ARM64 and x64** on `v*` tags (the tag must match the
   version in the root `Cargo.toml`) and attaches both, as `pswm-x64.exe` and `pswm-arm64.exe`, to the
-  GitHub Release. A manual run builds both as an artifact without publishing.
+  GitHub Release, together with the Android APK and only once the tests and every build passed. A manual run
+  builds them as artifacts without publishing.
 - The exe is unsigned, so SmartScreen asks for confirmation on first run.
 
 ## Modules

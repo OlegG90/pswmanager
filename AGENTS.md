@@ -144,7 +144,8 @@ Version tags and releases are cut from `main` after the merge, never from a bran
    (`[workspace.package]`); `Cargo.lock` follows.
 2. After it is merged and the checks on `main` are green: `git tag vX.Y.Z` on `main` and
    `git push origin vX.Y.Z`.
-3. The *Release* workflow checks the tag matches the version and publishes `pswm-x64.exe`,
-   `pswm-arm64.exe` and `pswmanager-android.apk`. Make sure all three are on the release.
+3. The *Release* workflow checks the tag matches the version, runs the tests and the builds at the same time and,
+   once all of them passed, publishes `pswm-x64.exe`, `pswm-arm64.exe` and `pswmanager-android.apk`. Make sure all
+   three are on the release. If a job failed, nothing is published: *Re-run failed jobs* goes on from there.
 4. The same run keeps `pswmanager-play.aab` (the Google Play build) as its artifact `pswmanager-play`, not on
    the release; it is uploaded to the Play Console by hand.
