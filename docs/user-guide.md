@@ -410,7 +410,8 @@ Locked, the app forgets everything it decrypted; only the encrypted file is left
 - **Swipe to the right** on the list for the groups and tags, **to the left** for Settings. Swipe back
   to close them. (Turn swipes off in *Settings → Appearance → Swipes on the list*.)
 - **Search** looks in titles, user names, web addresses, tags and notes — never in passwords — within the
-  group or tag shown. Back or ← closes it.
+  group or tag shown. Matches outside it are listed below, under **In other entries** (not while you search
+  *Templates* or *Trash*). Back or ← closes it.
 - **Pull down** the list to sync.
 
 ### Groups and tags (☰)

@@ -1,5 +1,5 @@
 import type { Entry, Service, Settings, Status, Synced, SyncOverview } from './api'
-import { ALL, sameFilter, search, TEMPLATES, type Filter } from '../../../../src/search'
+import { ALL, sameFilter, search, searchElsewhere, TEMPLATES, type Filter } from '../../../../src/search'
 
 /** Where the list was when an entry was opened from it, for that group or tag
  *  and search: going back finds it there again (#228). */
@@ -134,10 +134,11 @@ export function appState(clock = () => Date.now()) {
     },
 
     /** Back on the list a saved entry shows: among All (a template among the
-     *  templates), without the search, when the chosen group or the search
-     *  leaves it out. */
+     *  templates), without the search, when it is neither in the chosen group
+     *  nor among the search's other matches. */
     showSaved(id: string, entries: Entry[], template: boolean) {
-      if (search(entries, state.query, state.filter).some((e) => e.id === id)) return
+      const listed = [...search(entries, state.query, state.filter), ...searchElsewhere(entries, state.query, state.filter)]
+      if (listed.some((e) => e.id === id)) return
       state.filter = template ? TEMPLATES : ALL
       state.query = ''
     },

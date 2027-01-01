@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry, Settings, Synced, SyncOverview } from './api'
 import { appState } from './app-state'
-import { ALL, TEMPLATES } from '../../../../src/search'
+import { ALL, TEMPLATES, type Filter } from '../../../../src/search'
 
 const synced = (otherKey: boolean) => ({ text: 'Synced', problem: false, changed: false, fileProblem: false, copyProblem: null, otherKey }) as Synced
 const entry = (id: string, kind: Entry['kind'] = 'entry') => ({ id, title: id, username: '', url: '', tags: [], group: [], kind }) as unknown as Entry
@@ -90,6 +90,11 @@ describe('appState', () => {
     app.query = 'a'
     app.showSaved('a', [entry('a')], false)
     expect([app.filter, app.query]).toEqual([ALL, 'a'])
+    // Outside the group, but listed among the search's other matches.
+    const work: Filter = { kind: 'tag', tag: 'work' }
+    app.filter = work
+    app.showSaved('a', [entry('a')], false)
+    expect([app.filter, app.query]).toEqual([work, 'a'])
   })
 
   it('locks on coming back only after the background time, while unlocked', () => {
