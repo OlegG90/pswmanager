@@ -58,6 +58,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: android
+          # Every branch reads main's, see ci.yml.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # The runner has the SDK and an NDK.
       - run: echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"

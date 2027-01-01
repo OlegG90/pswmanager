@@ -35,8 +35,12 @@ jobs:
         with:
           components: clippy
 
-      # The build of the crates, kept between runs.
+      # The build of the crates, kept between runs. Only main saves it, for every
+      # branch to read: a copy per pull request (up to 1 GB) took a minute to save
+      # and pushed the repository over GitHub's 10 GB of caches.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: TLS is rustls on ring only, on every platform
         shell: bash
