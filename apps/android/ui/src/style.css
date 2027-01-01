@@ -323,6 +323,32 @@ main.list-screen {
   overflow-wrap: anywhere;
 }
 
+/* An entry's icon and its whole title, under the toolbar. */
+.entry-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0 8px;
+}
+
+.entry-title h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+
+/* The toolbar's commands at its end, with no title before them. */
+.bar .space {
+  flex: 1;
+}
+
+/* Beside long notes their copy icon stays at the top. */
+.line.notes {
+  align-items: flex-start;
+}
+
 .line.notes span span {
   white-space: pre-wrap;
 }
@@ -532,6 +558,32 @@ main.settings-screen {
   border-radius: 4px;
   background: var(--color-text);
   color: var(--color-bg);
+}
+
+#snackbar:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+#snackbar span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Undo: as tall as a button is, without making the message taller. */
+#snackbar button {
+  margin: -10px -8px -10px 0;
+  border: 0;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+#snackbar button:active {
+  background: transparent;
+  opacity: 0.6;
 }
 
 .drawer .title {

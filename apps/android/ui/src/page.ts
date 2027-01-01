@@ -22,6 +22,8 @@ export const screens = screensOf()
 /** Shows a screen; `back` is where Back returns from it (none: Back leaves the app). */
 export function show(children: Node[], back?: () => void, className = '') {
   screens.show(back)
+  // What a message offers to undo belongs to the screen it came up on.
+  if (snackbar.querySelector('button')) snackbar.hidden = true
   document.querySelectorAll('.shade, .sheet').forEach((n) => n.remove())
   screen.className = className
   screen.replaceChildren(...children)
@@ -38,11 +40,17 @@ export function overlay(node: HTMLElement, closed: () => void = () => {}): () =>
 }
 
 let snackTimer = 0
-export function snack(text: string) {
-  snackbar.textContent = text
+/** A short message at the bottom; with `undo`, a button that takes back what
+ *  it tells of, for longer and until another screen comes. */
+export function snack(text: string, undo?: () => void) {
+  const take = undo && button('Undo', 'Undo', () => {
+    snackbar.hidden = true
+    undo()
+  })
+  snackbar.replaceChildren(el('span', {}, text), ...(take ? [take] : []))
   snackbar.hidden = false
   clearTimeout(snackTimer)
-  snackTimer = window.setTimeout(() => (snackbar.hidden = true), 3000)
+  snackTimer = window.setTimeout(() => (snackbar.hidden = true), undo ? 7000 : 3000)
 }
 
 /** A panel from the bottom; `fill` gets what closes it. */

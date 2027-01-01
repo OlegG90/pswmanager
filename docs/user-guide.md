@@ -431,10 +431,10 @@ has. The app's version is at the bottom.
 
 ## 5. Look at an entry and copy from it
 
-An entry shows its title, tags, user name, password (hidden), the one-time code with its countdown, web
-address, notes, extra fields, files and when it was last changed. Each line ends in icons:
+An entry shows its title, user name, password (hidden), the one-time code with its countdown, web
+address, extra fields, notes, tags, files and when it was last changed. Each line ends in icons:
 
-- **copy** — or just tap the value. A short message says it was copied and when the clipboard will be
+- **copy** — or just tap the value (notes are copied by the icon only). A short message says it was copied and when the clipboard will be
   cleared (after **20 seconds**, if it still holds what you copied). Copied passwords are marked as
   sensitive, so the keyboard's clipboard suggestions don't show them.
 - **eye** — shows a hidden value; tap again to hide it.
@@ -442,8 +442,8 @@ address, notes, extra fields, files and when it was last changed. Each line ends
   Programs and scripts are never opened.
 - **save** (by a file) — writes a copy of the file where you choose.
 
-The toolbar has the **star** (favorite), the **pencil** (edit) and **⋮ → Delete** (to the Trash, after
-asking). **Back** returns to the list where you were.
+The toolbar has the **star** (favorite), the **pencil** (edit) and the **bin** (to the Trash at once;
+tap **Undo** in the message to take it back). **Back** returns to the list where you were.
 
 **History (N)** lists the entry's older versions, newest first, with what changed in each (never the
 values). Open one to look at it and copy from it. Restoring an old version is done on the PC.
@@ -481,7 +481,7 @@ many and offers:
 ### Templates
 
 Open **Templates** from ☰. A template opens like an entry, with **New entry from it** under it; the pencil
-edits it, **⋮ → Delete** deletes it. **+** there makes a new template. A database with no templates offers
+edits it, the **bin** deletes it. **+** there makes a new template. A database with no templates offers
 **Add starter templates**. An entry made from a template gets its fields, icon and tags, but not its
 title, expiry or one-time code.
 

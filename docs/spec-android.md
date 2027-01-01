@@ -244,12 +244,13 @@ As in the mockups `2a`–`5a`.
   JSON is handed to the system's content URI and never written anywhere else or logged. Nothing in the
   database changes.
 - **Entry view** (Back returns to the list where it was, with the entry in view, after an edit too while
-  the entry is still listed, #228): title, tags shown as chips (the Favorite star remains separate), user name, password (masked), TOTP with its countdown, URL, notes, a passkey as one line (`spec.md` *Editing*), additional attributes (protected ones masked), attachments, when the entry was last changed, and **History (N)**
+  the entry is still listed, #228): the title in full, with its icon, on a line of its own under the toolbar; user name, password (masked), TOTP with its countdown, URL, a passkey as one line (`spec.md` *Editing*), additional attributes (protected ones masked), notes, tags shown as chips (the Favorite star remains separate), attachments, when the entry was last changed, and **History (N)**
   (stage A2). Each line ends in its commands as icons, as in the mockups: **copy**, the **eye** to show a
   secret (crossed out to hide it again), and **open** (the URL or a further URL `KP2A_URL_n` in the browser, as *Web addresses* in spec.md says, an attachment in another
-  app); tapping a value copies it too. A snackbar confirms the copy and says when the clipboard clears.
+  app); tapping a value copies it too (not the notes: part of them can be selected). A snackbar confirms the copy and says when the clipboard clears.
   From stage A2 the toolbar has the **star** (filled for a favorite; it toggles it), the **pencil** (the
-  editor) and **⋮** with *Delete*.
+  editor) and the **bin**: the entry goes to the recycle bin at once, and the snackbar over the list offers
+  **Undo** for 7 s, until another screen or message comes (it restores the entry, as *Restore* in *Trash* does).
 - **Several entries** (#175): a **long press** on an entry chooses it, and taps then choose or let go
   of more (as in Gmail); a bar in place of the toolbar says how many, with **copy** (one chosen: *Copy
   user name*, *Copy password*, *Copy TOTP code*), **tag** (a sheet: a tag typed or picked among the
@@ -274,13 +275,13 @@ As in the mockups `2a`–`5a`.
   as Back does) and ✓ (save, then the entry is shown). A new blank entry is in the top group, with the
   database's default user name; one from a template as *Templates* says. Saved, the entry is listed: when
   the group or tag chosen, or the search (its *other entries* too), leaves it out, the list goes back to *All* (a template to
-  *Templates*) without the search. Delete moves an entry to the recycle bin after a
-  confirmation.
+  *Templates*) without the search. Deleting is in the entry view and the list's
+  selection.
 - **Templates**: as on Windows (`spec.md` *Groups and tags*, *Templates*). The drawer's *Templates*
   lists the database's templates (KeePass's templates group); one opens as any entry, its empty fields
   listed too, without the star,
   with the pencil (*Edit template*: no favorite and no files, as a template's files are not changed) and
-  ⋮ with *Delete* (to the recycle bin; restored, it goes back among the templates), and **New entry from
+  the **bin** (to the recycle bin, with *Undo*; restored, it goes back among the templates), and **New entry from
   it** under its lines. **+** asks, in a sheet, for a **Blank entry** or one of the templates when the
   database has any (else it is a blank entry straight away); in *Templates* it makes a **new template**,
   kept in the templates group, which is made when the database has none. A new database starts with the
@@ -296,7 +297,7 @@ As in the mockups `2a`–`5a`.
   without a camera still installs the app.
 - **Trash** (#171): the entries in the database's recycle bin. One opens read only, as any entry, with
   **Restore** (back to its group) and **Delete permanently…** (after a confirmation) instead of the star,
-  the pencil and ⋮. Above the list, **Empty the recycle bin…** asks first, naming how many entries go. Each
+  the pencil and the bin. Above the list, **Empty the recycle bin…** asks first, naming how many entries go. Each
   is saved and synced as any change, and acts as on Windows (`spec.md` *Groups and tags*, *Trash*): Restore puts
   it back in the group it was deleted from, and a deletion for good stands in a merge.
 - **History** (stage A2): the list of older versions with what changed, and a version shown read only, its
