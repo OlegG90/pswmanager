@@ -23,6 +23,7 @@ abstract class BuildTask : DefaultTask() {
 
     @TaskAction
     fun assemble() {
+        dateBackGeneratedFiles()
         val executable = """npm""";
         try {
             runTauriCli(executable)
@@ -49,6 +50,21 @@ abstract class BuildTask : DefaultTask() {
                 throw e;
             }
         }
+    }
+
+    // `tauri android build` builds the library before it starts Gradle, and
+    // this task asks for it again: Cargo should find nothing left to do. But
+    // in the first build the build scripts of tauri, wry and tauri-build write
+    // files that are not in git (the Kotlin in generated/, the Gradle files of
+    // the plugins) and have Cargo watch them. On a clean checkout they are then
+    // newer than the script's start, which Cargo takes for a change, and the
+    // app was compiled twice. Their date is all this changes: a change in what
+    // the scripts read still runs them again.
+    private fun dateBackGeneratedFiles() {
+        val app = File(projectDir)
+        val kotlin = File(app, "src/main/java").walkTopDown().filter { it.isFile && it.parentFile.name == "generated" }
+        val gradle = sequenceOf(File(app, "tauri.build.gradle.kts"), File(app.parentFile, "tauri.settings.gradle"))
+        (kotlin + gradle).forEach { it.setLastModified(0) }
     }
 
     fun runTauriCli(executable: String) {
