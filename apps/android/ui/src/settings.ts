@@ -5,22 +5,23 @@ import { busyButton, button, el, errorLine } from '../../../../src/dom'
 import { input, showHide, strengthMeter } from '../../../../src/editor-parts'
 import { formatSize } from '../../../../src/entry-text'
 import { masterPasswordProblem, masterRulesTip } from '../../../../src/master-password'
-import { api, type Settings } from './api'
+import { api, type AutofillStatus, type Settings } from './api'
 import { svgIcon } from './icons'
-import { app, applySettings, confirmSheet, backBar, iconButton, overlay, screen, screens, sheet, show, snack } from './page'
+import { app, applySettings, confirmSheet, backBar, overlay, screen, screens, sheet, show, snack } from './page'
 import { keyFileChooser } from './phone-files'
-import { servicesTab } from './services'
+import { servicesSection } from './services'
+import { type Section, SECTIONS, sectionState } from './settings-sections'
 import { slide, type Sliding, swipes } from './slides'
 
-// The settings screen and its tabs, with the screens they open (the key, the
-// encryption).
+// The settings: the list of their sections, a screen for each, and the screens
+// those open (the key, the encryption).
 
-/** The settings' toolbar, coming in from the right with a swipe; once in, the
- *  settings screen takes its place. */
+/** The settings, coming in from the right with a swipe; once in, the settings
+ *  screen takes their place. */
 export function settingsPeek(back: () => void): Sliding {
   // The screen itself, drawn now; once in, the same parts become the screen.
   // Before the settings were ever read, only its toolbar's look.
-  const parts = app.settings ? settingsParts(app.settings, back) : null
+  const parts = app.settings ? listParts(app.settings, back) : null
   const panel = el('main', { className: 'peek settings-screen' }, ...(parts?.nodes ?? [el('header', { className: 'bar' }, el('span', { className: 'icon' }, svgIcon('back')), el('h1', {}, 'Settings'))]))
   const shade = el('div', { className: 'shade' }, panel)
   const close = overlay(shade)
@@ -28,14 +29,12 @@ export function settingsPeek(back: () => void): Sliding {
   return { ...sliding, release: (open) => sliding.release(open, () => (close(), void settingsScreen(back, parts ?? undefined))) }
 }
 
-/** The settings screen taken away to the right by a swipe, as `settingsPeek`
- *  brought it in: the screen it came from is drawn under it at once and the
- *  settings go over it as a panel, so the two move together. Let go short,
- *  the settings are the screen again, scrolled where they were. */
-function settingsLeaving(parts: SettingsParts, back: () => void): Sliding {
+/** A settings screen taken away to the right by a swipe, as `settingsPeek`
+ *  brought the list in: the screen it came from is drawn under it at once and
+ *  it goes over that as a panel, so the two move together. Let go short, it is
+ *  the screen again, scrolled where it was. */
+function settingsLeaving(parts: SettingsParts): Sliding {
   const scrolled = window.scrollY
-  // Taken off the page and back, the tabs would lose how far they scrolled.
-  const tabs = parts.tabs.scrollLeft
   // Back there first (a field being typed in left, so it is saved); the
   // parts are then off the screen, free for the panel.
   parts.goBack()
@@ -43,21 +42,16 @@ function settingsLeaving(parts: SettingsParts, back: () => void): Sliding {
   const shade = el('div', { className: 'shade' }, panel)
   const close = overlay(shade)
   panel.scrollTop = scrolled
-  parts.tabs.scrollLeft = tabs
   const sliding = slide(shade, panel, 1, close)
   // Not when Back took the panel away meanwhile.
   const stay = () => {
     if (!shade.isConnected) return
     close()
-    void settingsScreen(back, parts)
+    showParts(parts)
     window.scrollTo(0, scrolled)
-    parts.tabs.scrollLeft = tabs
   }
   return { follow: sliding.back, release: (away) => sliding.release(!away, stay) }
 }
-
-type Tab = 'general' | 'appearance' | 'database' | 'sync' | 'modules' | 'about'
-let settingsTab: Tab = 'general'
 
 /** A choice among values, saved as soon as it changes. */
 function choice<T>(label: string, hint: string, name: string, value: T, options: [T, string][]) {
@@ -86,15 +80,15 @@ async function save(name: string, value: unknown) {
 /** The minutes offered for a setting in minutes (1–60), with 0 called `never`. */
 const minutes = (never: string): [number, string][] => [1, 2, 5, 10, 15, 30, 60, 0].map((m) => [m, m === 0 ? never : `${m} min`])
 
-/** Where the settings screen goes back to. */
+/** Where the list of sections goes back to. */
 let settingsBack = () => {}
 
 /** The settings kept in the database file (#193), as on Windows: each change
  *  is saved and synced like an edit. `saved` keeps what was saved; `redraw`
- *  shows the tab again (after a failure, what is in effect). */
-function databaseTab(now: DatabaseSettings, saved: (d: DatabaseSettings) => void, redraw: () => void): Node[] {
+ *  shows the section again (after a failure, what is in effect). */
+function databaseSection(now: DatabaseSettings, saved: (d: DatabaseSettings) => void, redraw: () => void): Node[] {
   const failed = (e: unknown) => (snack(String(e)), redraw())
-  // A text is saved as the field is left; the tab stays as it is, so the
+  // A text is saved as the field is left; the section stays as it is, so the
   // field tapped next keeps the keyboard.
   const text = (label: string, hint: string, setting: DatabaseSetting, value: string, lines = 1) => {
     const field = lines > 1 ? el('textarea', { className: 'field', rows: lines, value }) : input(value, { className: 'field' })
@@ -149,7 +143,7 @@ async function changeKeyScreen() {
   // shows only when there is one to give up.
   app.database = (await api.status()).database
   const error = errorLine()
-  const back = () => void settingsScreen(settingsBack)
+  const back = () => void sectionScreen('database')
   const current = el('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Current master password', className: 'field' })
   const password = el('input', { type: 'password', autocomplete: 'new-password', placeholder: 'New master password', className: 'field' })
   const again = el('input', { type: 'password', autocomplete: 'new-password', placeholder: 'The new master password again', className: 'field' })
@@ -192,8 +186,8 @@ async function changeKeyScreen() {
 function encryptionScreen(now: Encryption) {
   const error = errorLine()
   const form = encryptionForm(now, api.encryptionUnlockTime, error.show, 'this phone', error.hide)
-  // The settings again, read afresh.
-  const back = () => void settingsScreen(settingsBack)
+  // The database's settings again, read afresh.
+  const back = () => void sectionScreen('database')
   const save = async () => {
     const ms = form.unchanged() ? 0 : await form.measure()
     if (ms === null) return
@@ -209,78 +203,107 @@ function encryptionScreen(now: Encryption) {
   ], back)
 }
 
-/** The settings screen's parts, drawn from the settings as last read: the
- *  screen shows them, and so does a swipe bringing it in (whole, not empty). */
+/** A settings screen's parts (the list of sections, or one of them), drawn from
+ *  the settings as last read: the screen shows them, and so does a swipe
+ *  bringing it in (whole, not empty). */
 interface SettingsParts {
   nodes: Node[]
-  body: HTMLElement
-  /** The row of tabs, scrolled sideways. */
-  tabs: HTMLElement
   fill: () => void
-  /** Back where the settings came from, a field being typed in left first (so it is saved). */
+  /** Back where the screen came from, a field being typed in left first (so it is saved). */
   goBack: () => void
-  /** A sync ended: the services stand anew, and when it brought another
-   *  device's changes the database's settings are read again. */
+  /** A sync ended; `changed` when it brought another device's changes. */
   synced: (changed: boolean) => void
+  /** Back from another app: Android's choice of autofill service may have changed. */
+  returned: () => void
 }
 
-function settingsParts(s: Settings, back: () => void): SettingsParts {
-  const tabs: [Tab, string][] = [['general', 'General'], ['appearance', 'Appearance'], ['database', 'Database'], ['sync', 'Sync'], ['modules', 'Modules'], ['about', 'About']]
-  /** The database's settings, read when its tab is shown (null: not yet, or not readable). */
-  let kept: DatabaseSettings | null = null
-  /** The modules, read when their tab is shown and again after a switch (null: not yet). */
-  let modules: Module[] | null = null
-  const body = el('div', { className: 'settings' })
-  const databaseNodes = () => {
-    if (kept) return databaseTab(kept, (d) => (kept = d), fill)
-    void api.databaseSettings().then((d) => ((kept = d), settingsTab === 'database' && fill()), (e) => snack(String(e)))
-    return [el('p', { className: 'muted' }, 'Reading the database settings…')]
-  }
-  const readModules = () => void api.modules().then((m) => ((modules = m), settingsTab === 'modules' && fill()), (e) => snack(String(e)))
-  const modulesNodes = () => {
-    if (modules) return modulesTab(modules, readModules)
-    readModules()
-    return [el('p', { className: 'muted' }, 'Reading the modules…')]
-  }
-  const fill = () => {
-    bar.querySelectorAll('button').forEach((b, i) => b.classList.toggle('chosen', tabs[i][0] === settingsTab))
-    body.replaceChildren(...(settingsTab === 'database' ? databaseNodes() : settingsTab === 'modules' ? modulesNodes() : tab(settingsTab, app.settings ?? s, fill)))
-  }
-  const bar = el('nav', { className: 'tabs' }, ...tabs.map(([key, label]) => button(label, label, () => ((settingsTab = key), fill()), 'tab')))
+/** The parts of a settings screen showing `body` under `title`. */
+function partsOf(title: string, body: HTMLElement, back: () => void, rest: Pick<SettingsParts, 'fill' | 'synced' | 'returned'>): SettingsParts {
   const goBack = () => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     back()
   }
-  fill()
-  const parts: SettingsParts = {
-    nodes: [backBar('Settings', goBack), scrolledTabs(bar), body],
-    body,
-    tabs: bar,
-    fill,
-    goBack,
-    synced: (changed) => {
-      // Shown again unless a choice is being made there.
-      if (settingsTab === 'sync' && !(document.activeElement instanceof HTMLSelectElement && body.contains(document.activeElement))) fill()
-      if (!changed) return
-      kept = null
-      // Shown again unless a field is being typed in.
-      if (settingsTab === 'database' && !body.contains(document.activeElement)) fill()
-    },
-  }
-  // A swipe to the right takes the settings away, back where they came from;
-  // only once they are the screen, not while a swipe has them on a panel.
-  swipes(body, () => app.swipesOn() && screen.contains(body), { right: () => settingsLeaving(parts, back) })
+  const parts = { nodes: [backBar(title, goBack), body], goBack, ...rest }
+  // A swipe to the right takes the screen away, back where it came from;
+  // only once it is the screen, not while a swipe has it on a panel.
+  swipes(body, () => app.swipesOn() && screen.contains(body), { right: () => settingsLeaving(parts) })
   return parts
 }
 
-/** The settings screen; `drawn` when a swipe brought its parts in already. */
-export async function settingsScreen(back: () => void, drawn?: SettingsParts) {
-  settingsBack = back
-  if (!app.settings) applySettings(await api.settings())
-  const parts = drawn ?? settingsParts(app.settings!, back)
+/** Whether PswManager is the phone's autofill service, as last read. */
+let autofill: AutofillStatus | null = null
+
+/** The list of sections, each with its state; `back` is where the settings go back to. */
+function listParts(s: Settings, back: () => void): SettingsParts {
+  const rows = SECTIONS.map(({ section, label, icon }) => {
+    const state = el('small', {})
+    const open = () => {
+      // Back from the section, the list is where it was.
+      const top = window.scrollY
+      void sectionScreen(section, () => {
+        void settingsScreen(back)
+        window.scrollTo(0, top)
+      })
+    }
+    const row = el('button', { type: 'button', className: 'setting row section', onclick: open }, svgIcon(icon), el('span', { className: 'text' }, el('b', {}, label), state), svgIcon('forward'))
+    return { section, state, row }
+  })
+  // Only the states change: a row being tapped stays.
+  const states = () => {
+    const { overview, syncLine, syncProblem } = app
+    for (const { section, state } of rows) {
+      const { text, bad } = sectionState(section, { settings: app.settings ?? s, autofill, overview, syncLine, syncProblem })
+      state.textContent = text
+      state.className = bad ? 'bad' : ''
+    }
+  }
+  const fill = () => {
+    states()
+    void api.autofillStatus().then((status) => ((autofill = status), states()), () => {})
+  }
+  fill()
+  return partsOf('Settings', el('div', { className: 'settings' }, ...rows.map(({ row }) => row)), back, { fill, synced: states, returned: fill })
+}
+
+/** One section's parts. */
+function sectionParts(which: Section, s: Settings, back: () => void): SettingsParts {
+  /** The database's settings, read when its section is shown (null: not yet, or not readable). */
+  let kept: DatabaseSettings | null = null
+  /** The modules, read when their section is shown and again after a switch (null: not yet). */
+  let modules: Module[] | null = null
+  const body = el('div', { className: 'settings' })
+  const databaseNodes = () => {
+    if (kept) return databaseSection(kept, (d) => (kept = d), fill)
+    void api.databaseSettings().then((d) => ((kept = d), fill()), (e) => snack(String(e)))
+    return [el('p', { className: 'muted' }, 'Reading the database settings…')]
+  }
+  const readModules = () => void api.modules().then((m) => ((modules = m), fill()), (e) => snack(String(e)))
+  const modulesNodes = () => {
+    if (modules) return modulesSection(modules, readModules)
+    readModules()
+    return [el('p', { className: 'muted' }, 'Reading the modules…')]
+  }
+  const fill = () => body.replaceChildren(...(which === 'database' ? databaseNodes() : which === 'modules' ? modulesNodes() : sectionNodes(which, app.settings ?? s, fill)))
+  fill()
+  return partsOf(SECTIONS.find(({ section }) => section === which)!.label, body, back, {
+    fill,
+    synced: (changed) => {
+      // The services stand anew: shown again unless a choice is being made there.
+      if (which === 'sync' && !(document.activeElement instanceof HTMLSelectElement && body.contains(document.activeElement))) fill()
+      if (which !== 'database' || !changed) return
+      kept = null
+      // Shown again unless a field is being typed in.
+      if (!body.contains(document.activeElement)) fill()
+    },
+    returned: () => which === 'autofill' && fill(),
+  })
+}
+
+/** Makes a settings screen's parts the screen. */
+function showParts(parts: SettingsParts) {
   show(parts.nodes, parts.goBack, 'settings-screen')
   screens.onSynced((synced) => parts.synced(synced.changed))
-  parts.body.parentElement?.querySelector('.tabs .chosen')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+  screens.onReturn(parts.returned)
   // As they are now (another device or the tray may have changed one).
   // Redrawn only when one did, so a choice being made is not disturbed.
   const shown = JSON.stringify(app.settings)
@@ -290,26 +313,22 @@ export async function settingsScreen(back: () => void, drawn?: SettingsParts) {
   }, () => {})
 }
 
-/** The settings at their Sync tab, where a service is connected. */
-export function syncSettings(back: () => void) {
-  settingsTab = 'sync'
-  void settingsScreen(back)
+/** The settings screen, the list of sections; `drawn` when a swipe brought its parts in already. */
+export async function settingsScreen(back: () => void, drawn?: SettingsParts) {
+  settingsBack = back
+  if (!app.settings) applySettings(await api.settings())
+  showParts(drawn ?? listParts(app.settings!, back))
 }
 
-/** The tabs, wider than the screen, with an arrow on each side where more of
- *  them are hidden; tapping it scrolls that way. */
-function scrolledTabs(bar: HTMLElement): HTMLElement {
-  const by = (side: number) => () => bar.scrollBy({ left: side * bar.clientWidth * 0.6, behavior: 'smooth' })
-  const left = iconButton('back', 'More tabs to the left', by(-1), 'icon tabs-more left')
-  const right = iconButton('forward', 'More tabs to the right', by(1), 'icon tabs-more right')
-  const arrows = () => {
-    left.hidden = bar.scrollLeft <= 1
-    right.hidden = bar.scrollLeft + bar.clientWidth >= bar.scrollWidth - 1
-  }
-  bar.addEventListener('scroll', arrows, { passive: true })
-  new ResizeObserver(arrows).observe(bar)
-  return el('div', { className: 'tabs-box' }, left, bar, right)
+/** One section's screen; Back goes to the list of sections, or to `back`. */
+async function sectionScreen(which: Section, back: () => void = () => void settingsScreen(settingsBack)) {
+  if (!app.settings) applySettings(await api.settings())
+  showParts(sectionParts(which, app.settings!, back))
 }
+
+/** The Sync section, where a service is connected, opened from outside the
+ *  settings: Back returns there. */
+export const syncSettings = (back: () => void) => void sectionScreen('sync', back)
 
 /**
  * Whether PswManager fills in passwords in other apps and in browsers (#236),
@@ -320,7 +339,9 @@ function autofillRow(): HTMLElement {
   const said = el('p', { className: 'muted' }, 'Checking…')
   const choose = button('Choose the autofill service', 'Android’s list of autofill services', () =>
     void api.chooseAutofill().catch((e) => snack(String(e))), 'wide')
-  void api.autofillStatus().then(({ supported, enabled }) => {
+  void api.autofillStatus().then((status) => {
+    autofill = status
+    const { supported, enabled } = status
     choose.hidden = !supported
     said.textContent = !supported
       ? 'This phone does not autofill.'
@@ -333,7 +354,7 @@ function autofillRow(): HTMLElement {
 
 /** Settings › Modules (#412), as both apps behave (`modules-settings.ts`):
  *  the phone adds the autofill categories. `changed` reads the modules again. */
-function modulesTab(modules: Module[], changed: () => void): Node[] {
+function modulesSection(modules: Module[], changed: () => void): Node[] {
   const turn = (m: Module) => (on: boolean) => void save('disabledModules', turned(app.settings?.disabledModules ?? [], m, on)).then(changed)
   return moduleGroups(modules, true).flatMap((group) => [
     el('h2', {}, group.title), el('p', { className: 'muted' }, group.about), ...group.modules.map((m) => moduleSwitch(m, turn(m))),
@@ -347,10 +368,10 @@ function moduleSwitch(m: Module, changed: (on: boolean) => void) {
   return el('label', { className: 'setting' }, el('span', {}, m.label, el('small', {}, moduleHint(m))), box)
 }
 
-/** A tab of the phone's own settings (the Database and Modules tabs are [databaseTab] and [modulesTab]). */
-function tab(which: Exclude<Tab, 'database' | 'modules'>, s: Settings, redraw: () => void): Node[] {
+/** A section of the phone's own settings (Database and Modules are [databaseSection] and [modulesSection]). */
+function sectionNodes(which: Exclude<Section, 'database' | 'modules'>, s: Settings, redraw: () => void): Node[] {
   switch (which) {
-    case 'general':
+    case 'locking':
       return [
         el('h2', {}, 'Locking'),
         choice('In the background', 'Locks this long after the app goes away', 'lockInBackground', s.lockInBackground, [[0, 'At once'], [30, '30 s'], [60, '1 min'], [300, '5 min'], [null, 'Never']]),
@@ -359,12 +380,13 @@ function tab(which: Exclude<Tab, 'database' | 'modules'>, s: Settings, redraw: (
         el('h2', {}, 'Unlock'),
         toggle('Unlock with fingerprint', 'The fingerprint button on the unlock screen; set up at the next unlock with the password. Off deletes the stored key', 'biometricUnlock', s.biometricUnlock),
         choice('Master password', 'Asked for again after', 'passwordEveryDays', s.passwordEveryDays, [1, 3, 7, 14, 30, 60, 90].map((d) => [d, d === 1 ? '1 day' : `${d} days`] as [number, string])),
-        el('h2', {}, 'Autofill'),
-        autofillRow(),
-        el('h2', {}, 'Screen'),
+      ]
+    case 'autofill':
+      return [autofillRow()]
+    case 'privacy':
+      return [
         toggle('Allow screenshots', 'Screenshots and screen recording show PswManager, and so does the recent-apps preview', 'allowScreenshots', s.allowScreenshots),
-        el('h2', {}, 'Clipboard'),
-        choice('Clear after copying', 'Only if it still holds the copied value', 'clearClipboard', s.clearClipboard, [5, 10, 20, 30, 60, 120].map((n) => [n, `${n} s`] as [number, string])),
+        choice('Clear after copying', 'The clipboard, only if it still holds the copied value', 'clearClipboard', s.clearClipboard, [5, 10, 20, 30, 60, 120].map((n) => [n, `${n} s`] as [number, string])),
       ]
     case 'appearance':
       return [
@@ -374,7 +396,7 @@ function tab(which: Exclude<Tab, 'database' | 'modules'>, s: Settings, redraw: (
       ]
     case 'sync':
       return [
-        ...servicesTab(redraw, choice('Check for changes', 'While the app is in front and unlocked', 'syncEveryMinutes', s.syncEveryMinutes, minutes('Off'))),
+        ...servicesSection(redraw, choice('Check for changes', 'While the app is in front and unlocked', 'syncEveryMinutes', s.syncEveryMinutes, minutes('Off'))),
         el('p', { className: 'muted' }, 'To use another database, lock this one and choose “Use another database…”: its files stay where they are.'),
       ]
     case 'about':
