@@ -290,6 +290,12 @@ export async function settingsScreen(back: () => void, drawn?: SettingsParts) {
   }, () => {})
 }
 
+/** The settings at their Sync tab, where a service is connected. */
+export function syncSettings(back: () => void) {
+  settingsTab = 'sync'
+  void settingsScreen(back)
+}
+
 /** The tabs, wider than the screen, with an arrow on each side where more of
  *  them are hidden; tapping it scrolls that way. */
 function scrolledTabs(bar: HTMLElement): HTMLElement {

@@ -4,14 +4,14 @@ import { input } from '../../../../src/editor-parts'
 import { titleOf } from '../../../../src/entry-text'
 import { DEFAULT_ICON, glyphIcon } from '../../../../src/glyphs'
 import { GROUP_ICONS } from '../../../../src/icons'
-import { ALL, FAVORITE, type Filter, GROUPS, outside, sameFilter, search, searchElsewhere, tagCounts, TEMPLATES, TRASH, UNTAGGED } from '../../../../src/search'
+import { ALL, FAVORITE, type Filter, type Group, GROUPS, outside, sameFilter, search, searchElsewhere, tagCounts, TEMPLATES, TRASH, UNTAGGED } from '../../../../src/search'
 import { siteIconCache } from '../../../../src/site-icons'
 import { api, type Entry, type Listing } from './api'
 import { newEntry } from './editor'
 import { entryScreen } from './entry'
 import { type IconName, svgIcon } from './icons'
 import { app, confirmSheet, copied, iconButton, overlay, screens, sheet, show, snack } from './page'
-import { settingsPeek, settingsScreen } from './settings'
+import { settingsPeek, settingsScreen, syncSettings } from './settings'
 import { closing, slide, type Sliding, swipes } from './slides'
 import { askAboutServices, syncSheet } from './services'
 import { otherKeyScreen, pullToSync, syncButton } from './sync'
@@ -150,7 +150,7 @@ export function listScreen(opened: Listing) {
     iconButton('menu', 'Groups and tags', () => drawer(listing, fill)),
     title,
     newKey,
-    syncButton(() => (status.textContent = 'Syncing…')),
+    syncButton(() => (status.textContent = 'Syncing…'), () => syncSettings(() => listScreen(listing))),
     iconButton('tools', 'Tools', () => toolsSheet(listing)),
     iconButton('settings', 'Settings', () => void settingsScreen(() => listScreen(listing))),
     iconButton('lock', 'Lock', () => void lock()))
@@ -293,6 +293,9 @@ function quickCopy(entry: Entry) {
   sheet((close) => [el('b', {}, titleOf(entry)), ...choices.map(([label, copy]) => button(label, label, () => void copied(copy()).then(close), 'item'))])
 }
 
+/** The groups the drawer leaves out while they have no entries. */
+const HIDDEN_EMPTY: Group[] = ['expired', '2fa', 'passkey']
+
 /** The drawer; it slides in, unless a swipe brings it in step with the finger (`dragged`). */
 function drawer(listing: Listing, changed: () => void, dragged = false): Sliding {
   const panel = el('nav', { className: 'drawer' })
@@ -315,9 +318,12 @@ function drawer(listing: Listing, changed: () => void, dragged = false): Sliding
     el('b', { className: 'title' }, app.database?.title ?? ''),
     el('small', {}, [app.database?.syncedWith, app.syncLine].filter(Boolean).join(' · ')),
     el('h2', {}, 'Groups'),
-    ...GROUPS.map(({ group, label }) => {
+    ...GROUPS.flatMap(({ group, label }) => {
       const f: Filter = { kind: 'group', group }
-      return item(f, label, search(entries, '', f).length, GROUP_ICONS[group])
+      const count = search(entries, '', f).length
+      // Nothing to see or to start there; the one shown stays, as the list's title names it.
+      if (!count && HIDDEN_EMPTY.includes(group) && !sameFilter(f, app.filter)) return []
+      return [item(f, label, count, GROUP_ICONS[group])]
     }),
     el('h2', {}, 'Tags'),
     item(UNTAGGED, 'Untagged', search(entries, '', UNTAGGED).length),

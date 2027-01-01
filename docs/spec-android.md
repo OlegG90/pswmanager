@@ -169,6 +169,8 @@ A local file skips steps 2–3.
 
 As in the mockups `2a`–`5a`.
 
+- Every icon button is at least 44 × 44 px. A message at the bottom (the snackbar) stays for 3 s, a longer one for
+  as long as it takes to read, up to 10 s.
 - **List**, laid out as in Keepass2Android: a toolbar on top (☰ for the drawer, the group or tag shown,
   *Sync now*, *Tools*, *Settings*, *Lock*), the entries with their icons, and floating buttons at the
   bottom right: **search** (the search field takes the toolbar's place; Back or ← closes it and clears it;
@@ -176,8 +178,8 @@ As in the mockups `2a`–`5a`.
   match are listed under those, below *In other entries* with their count, so one outside the group is not taken for
   missing. With no match in the group itself the list says so, naming it. *Templates* and *Trash* are searched alone) and, from
   stage A2, **+** under it for a new entry (in *Templates*, a new template; see *Templates*). The sync status line stays at the bottom; only the entries scroll. Pull
-  down to sync. Syncing by hand (*Sync now* here, in the sync sheet and in *Settings → Sync*, and the pull)
-  needs a connected service: without one *Sync now* looks disabled and, tapped, says sync is set up in
+  down to sync: a line over the list says *Pull down to sync*, then *Release to sync* once it is far enough. Syncing by hand (*Sync now* here, in the sync sheet and in *Settings → Sync*, and the pull)
+  needs a connected service: without one the toolbar's button is *Set up sync* and opens
   *Settings → Sync*, the pull does nothing and the others are not shown (#225, #226). A local file still
   syncs at the moments in *Synchronisation*.
 - **Swipes on the list** (#194): a swipe to the right brings the drawer in from the left, a swipe to the
@@ -191,7 +193,7 @@ As in the mockups `2a`–`5a`.
 - **Drawer** (☰ or a swipe to the right on the list): the database's name and sync, the groups *All*,
   *Favorites*, *Expired*, *2FA*, *Passkey*, *Templates*, *Trash* (as defined in `spec.md`; each with its icon, as in the
   mockups: layers, star, clock, shield, key, the template's layout as on Windows, bin), then **Untagged** (entries with no user tags; Favorite
-  does not count) and the tags (as `#work`) with their counts; the app's version at the bottom, under a rule (*Settings* and *Lock* are the
+  does not count) and the tags (as `#work`) with their counts; *Expired*, *2FA* and *Passkey* are left out while they have no entries (unless shown in the list just then); the app's version at the bottom, under a rule (*Settings* and *Lock* are the
   toolbar's).
 - **Tools** (#183; the toolbar's wrench, beside ⚙): a sheet with the commands that work on the whole
   database: *Import from another app…*, *Import from a file…*, *Export to a file…* (#240, as on Windows:
