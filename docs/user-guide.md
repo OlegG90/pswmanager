@@ -413,7 +413,7 @@ Locked, the app forgets everything it decrypted; only the encrypted file is left
   group or tag shown. Matches outside it are listed below, under **In other entries** (not while you search
   *Templates* or *Trash*). Back or ← closes it.
 - **Pull down** the list to sync, and let go when it says *Release to sync*.
-- With no service connected, the **Sync now** button opens *Settings → Sync*, where you connect one.
+- With no service connected, **Sync now** in the toolbar becomes **Set up sync**: it opens *Settings → Sync*, where you connect one.
 
 ### Groups and tags (☰)
 

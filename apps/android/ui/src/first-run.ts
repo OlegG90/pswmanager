@@ -21,9 +21,10 @@ export function chooseScreen() {
     unlockScreen()
   }
   // Android's file picker, or the phone's folders browsed here (#207).
-  const local = busyButton('Open a local file', 'A .kdbx on this phone or an SD card', async () =>
+  const localHint = 'A .kdbx on this phone, on an SD card or in a folder another app syncs.'
+  const local = busyButton('Open a local file', localHint, async () =>
     opened(await phoneDatabase('Where the database is', api.openDatabaseAt, api.openLocalFile)), error.show, 'card')
-  local.append(el('small', {}, 'A .kdbx on this phone, on an SD card or in a folder another app syncs.'))
+  local.append(el('small', {}, localHint))
   show([
     el('p', { className: 'muted' }, 'First run'),
     el('h1', {}, 'Choose your database'),
@@ -37,8 +38,9 @@ export function chooseScreen() {
 
 /** Where the services offered keep a database, as a sentence ends with it. */
 function servicePlaces(): string {
-  const stores = clouds().filter((cloud) => cloud !== 'webdav').map((cloud) => STORES[cloud].name)
-  return [...(stores.length ? [`in ${stores.join(', ')}`] : []), ...(clouds().includes('webdav') ? ['on a WebDAV server'] : [])].join(' or ')
+  const places = clouds().map((cloud, i) => (cloud === 'webdav' ? 'on a WebDAV server' : `${i ? '' : 'in '}${STORES[cloud].name}`))
+  const last = places.pop() ?? ''
+  return places.length ? `${places.join(', ')} or ${last}` : last
 }
 
 /** Asks which service the database is in. */

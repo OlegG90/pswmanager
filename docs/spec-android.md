@@ -120,7 +120,7 @@ path, as a LAN folder's file is on Windows (through SyncKit's folder store, as t
 
 ## First run
 
-The screens in the mockups `1a`–`1d`:
+The screens in the mockups `1a`–`1d` (`1a` still shows a card for each service):
 
 More services can be connected later, in *Settings → Sync*.
 
@@ -170,7 +170,7 @@ A local file skips steps 2–3.
 As in the mockups `2a`–`5a`.
 
 - Every icon button is at least 44 × 44 px. A message at the bottom (the snackbar) stays for 3 s, a longer one for
-  as long as it takes to read, up to 10 s.
+  as long as it takes to read, up to 10 s; one with *Undo* for 7 s at least.
 - **List**, laid out as in Keepass2Android: a toolbar on top (☰ for the drawer, the group or tag shown,
   *Sync now*, *Tools*, *Settings*, *Lock*), the entries with their icons, and floating buttons at the
   bottom right: **search** (the search field takes the toolbar's place; Back or ← closes it and clears it;
