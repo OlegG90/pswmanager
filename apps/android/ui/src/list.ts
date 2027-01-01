@@ -4,7 +4,7 @@ import { input } from '../../../../src/editor-parts'
 import { titleOf } from '../../../../src/entry-text'
 import { DEFAULT_ICON, glyphIcon } from '../../../../src/glyphs'
 import { GROUP_ICONS } from '../../../../src/icons'
-import { ALL, FAVORITE, type Filter, GROUPS, sameFilter, search, searchElsewhere, tagCounts, TEMPLATES, TRASH, UNTAGGED } from '../../../../src/search'
+import { ALL, FAVORITE, type Filter, GROUPS, outside, sameFilter, search, searchElsewhere, tagCounts, TEMPLATES, TRASH, UNTAGGED } from '../../../../src/search'
 import { siteIconCache } from '../../../../src/site-icons'
 import { api, type Entry, type Listing } from './api'
 import { newEntry } from './editor'
@@ -93,8 +93,8 @@ export function listScreen(opened: Listing) {
   const press = (entry: Entry) => (sameFilter(app.filter, TRASH) ? quickCopy(entry) : toggle(entry.id))
   // The rows of the group or tag, made when the listing or the filter changes;
   // the search only hides those it does not match. The other entries' rows
-  // (`elsewhere`) are added under them by the first search that matches one.
-  let built: { listing: Listing; filter: Filter; elsewhere: boolean } | null = null
+  // (`withOthers`) are added under them by the first search that matches one.
+  let built: { listing: Listing; filter: Filter; withOthers: boolean } | null = null
   const emptyRow = el('li', { className: 'muted empty' })
   const elsewhereTitle = el('h2', {})
   const elsewhereRow = el('li', { className: 'heading', role: 'presentation' }, elsewhereTitle)
@@ -105,7 +105,7 @@ export function listScreen(opened: Listing) {
       hasTemplates = listing.entries.some((e) => e.kind === 'template')
     }
     if (newListing || !sameFilter(built!.filter, app.filter)) {
-      built = { listing, filter: app.filter, elsewhere: false }
+      built = { listing, filter: app.filter, withOthers: false }
       list.replaceChildren(...search(listing.entries, '', app.filter).map((entry) => row(entry, listing, pick, press)), emptyRow, elsewhereRow)
     }
     title.textContent = filterLabel(app.filter)
@@ -117,10 +117,9 @@ export function listScreen(opened: Listing) {
     add.setAttribute('aria-label', newLabel)
     const here = search(listing.entries, app.query, app.filter)
     const elsewhere = searchElsewhere(listing.entries, app.query, app.filter)
-    if (elsewhere.length && !built!.elsewhere) {
-      built!.elsewhere = true
-      const inside = new Set(search(listing.entries, '', app.filter))
-      list.append(...search(listing.entries, '').filter((e) => !inside.has(e)).map((entry) => row(entry, listing, pick, press)))
+    if (elsewhere.length && !built!.withOthers) {
+      built!.withOthers = true
+      list.append(...outside(listing.entries, app.filter).map((entry) => row(entry, listing, pick, press)))
     }
     const shown = new Set([...here, ...elsewhere].map((e) => e.id))
     // What is no longer shown is no longer chosen.
