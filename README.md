@@ -53,7 +53,7 @@ Android SDK and NDK have no Windows-on-ARM64 builds. Each push that touches it b
 
 Releases: bump `version` in the root `Cargo.toml` (`[workspace.package]`, both apps), merge, then push a tag `v<version>` from `main`.
 GitHub Actions ([release.yml](.github/workflows/release.yml)) runs the tests, builds both exes and
-attaches them to the release; *Run workflow* by hand builds them as an artifact without publishing.
+the APK and publishes them as a release once everything passed; *Run workflow* by hand builds them as artifacts without publishing.
 
 The app icon is generated from [src-tauri/icons/app-icon.svg](src-tauri/icons/app-icon.svg) with
 `npx tauri icon src-tauri/icons/app-icon.svg -o src-tauri/icons` (then delete the non-Windows files).
