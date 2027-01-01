@@ -7,7 +7,7 @@ import { api, type EntryDetail, type Listing, type Version } from './api'
 import { editorScreen, newFromTemplate } from './editor'
 import type { IconName } from './icons'
 import { icon, listScreen, toListSaying } from './list'
-import { backBar, confirmSheet, copied, iconButton, screens, sheet, show, snack } from './page'
+import { app, backBar, confirmSheet, copied, iconButton, screen, screens, show, snack } from './page'
 import { browsePhone, onPhone } from './phone-files'
 
 // An entry, read only: its lines (copied, revealed, opened), its history and
@@ -57,8 +57,6 @@ function entryLines(entry: EntryDetail, version: number | null): [Node[], () => 
   const opens = (field?: string): Action[] =>
     version === null ? [['Open in the browser', 'externalLink', () => void api.openUrl(id, field).catch((e) => snack(String(e)))]] : []
   const rows: Node[] = []
-  const tags = entry.tags.filter((tag) => tag !== FAVORITE)
-  if (tags.length) rows.push(line('Tags', el('span', { className: 'entry-tags' }, ...tags.map((tag) => el('span', { className: 'tag-chip' }, tag))), null))
   let stop = () => {}
   if (entry.username) rows.push(line('User name', entry.username, copy(USERNAME)))
   if (entry.hasPassword) rows.push(secretLine(id, 'Password', PASSWORD, version))
@@ -82,7 +80,14 @@ function entryLines(entry: EntryDetail, version: number | null): [Node[], () => 
     // An empty field is what a template is for: nothing to copy, but it is there.
     else if (entry.kind === 'template') rows.push(line(label, '', null))
   }
-  if (entry.notes) rows.push(el('div', { className: 'line notes' }, el('span', {}, el('small', {}, 'Notes'), el('span', {}, entry.notes))))
+  if (entry.notes) {
+    // Copied by the icon alone: a tap on them may only let go of a part selected there.
+    const notes = line('Notes', entry.notes, null, [], [iconButton('copy', 'Notes: Copy', () => void copied(copy('Notes')()), 'icon line-action')])
+    notes.classList.add('notes')
+    rows.push(notes)
+  }
+  const tags = entry.tags.filter((tag) => tag !== FAVORITE)
+  if (tags.length) rows.push(line('Tags', el('span', { className: 'entry-tags' }, ...tags.map((tag) => el('span', { className: 'tag-chip' }, tag))), null))
   if (entry.attachments.length) {
     const open = (name: string) => void api.openAttachment(id, name, version).catch((e) => snack(String(e)))
     const save = (name: string) => void onPhone<boolean>(`Where ${name} goes`,
@@ -116,13 +121,34 @@ export async function entryScreen(id: string, listing: Listing) {
     rows.push(button('New entry from it', 'A new entry with its fields, icon and tags', () => void newFromTemplate(id, listing, () => void entryScreen(id, listing)), 'primary'))
   }
   const commands = inBin ? [] : entryCommands(entry, listing)
-  show([el('header', { className: 'bar' }, back, icon(entry, listing), el('h1', {}, titleOf(entry)), ...commands), ...rows], toList)
+  show([
+    el('header', { className: 'bar' }, back, el('span', { className: 'space' }), ...commands),
+    el('div', { className: 'entry-title' }, icon(entry, listing), el('h1', {}, titleOf(entry))),
+    ...rows,
+  ], toList)
   screens.onLeave(stop)
   showAgainOnSync(id)
 }
 
-/** The toolbar's star, pencil and ⋮ (with Delete) of an entry in use; a
- *  template has no star. */
+/** Moves an entry to the recycle bin, which can be undone for a moment (and
+ *  later from Trash). */
+async function toBin(id: string) {
+  try {
+    listScreen(await api.deleteEntries([id]))
+  } catch (e) {
+    return snack(String(e))
+  }
+  const list = screens.current
+  snack('Moved to the recycle bin', () => void api.restoreEntry(id).then((fresh) => {
+    // Another screen came meanwhile: the list reads the entries again once it is back.
+    if (screens.current !== list) return void (app.listingOld = true)
+    // Where the list was, with the entry in view.
+    app.leaveList(screen.querySelector('.scroll')?.scrollTop ?? 0, id)
+    toListSaying('Restored')(fresh)
+  }, (e) => snack(String(e))))
+}
+
+/** The toolbar's star, pencil and bin of an entry in use; a template has no star. */
 function entryCommands(entry: EntryDetail, listing: Listing): HTMLElement[] {
   const id = entry.id
   const template = entry.kind === 'template'
@@ -130,11 +156,12 @@ function entryCommands(entry: EntryDetail, listing: Listing): HTMLElement[] {
   const star = iconButton('star', starred ? 'Not favorite' : 'Favorite', () =>
     void api.setTag([id], FAVORITE, !starred).then((fresh) => entryScreen(id, fresh), (e) => snack(String(e))), starred ? 'icon starred' : 'icon')
   const edit = iconButton('pencil', 'Edit', () => void editorScreen(id, listing, () => void entryScreen(id, listing), { template }))
-  const remove = () =>
-    confirmSheet(`Move “${titleOf(entry)}” to the recycle bin?`, 'Delete', () =>
-      void api.deleteEntries([id]).then(toListSaying('Moved to the recycle bin'), (e) => snack(String(e))))
-  const more = iconButton('more', 'More', () => sheet((close) => [el('b', {}, titleOf(entry)), button('Delete', 'Move to the recycle bin', () => (close(), remove()), 'item')]))
-  return template ? [edit, more] : [star, edit, more]
+  const bin = iconButton('trash', 'Move to the recycle bin', () => {
+    // Saving takes a moment: a second tap would take the message with Undo away.
+    bin.disabled = true
+    void toBin(id).finally(() => (bin.disabled = false))
+  })
+  return template ? [edit, bin] : [star, edit, bin]
 }
 
 /** An entry in the recycle bin is not edited: it is restored or deleted for good. */
